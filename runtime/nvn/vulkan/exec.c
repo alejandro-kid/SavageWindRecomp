@@ -8278,6 +8278,19 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     // (skinning, particles, culling results) the game may read for good, and there are few of them (72 in BOTW)
     if (cp && atomic_load(&cp->p.state) == 0) wait_built(&cp->p.state);
     if (!cp || atomic_load(&cp->p.state) != 1) { stat_skipped++; return; }
+    {   // (developer) the control command `skipcs`: dispatches of these compute shaders are not recorded
+        static FsSel skip[16];
+        static int nskip, skip_gen;
+        extern char g_skip_cs_live[256];
+        extern volatile int g_skip_cs_gen;
+        if (skip_gen != g_skip_cs_gen) skip_gen = g_skip_cs_gen, nskip = fs_sel_parse(g_skip_cs_live, skip, 16);
+        if (nskip) {
+            uint64_t cs = st.program->stages[5].code_addr;
+            uint64_t h = cs ? hmix(1469598103934665603ull, (const void *)(uintptr_t)(cs + 0x30), 0x200) : 0;
+            for (int i = 0; i < nskip; i++)
+                if (!skip[i].word && (skip[i].v == cs || skip[i].v == h)) { stat_skipped++; return; }
+        }
+    }
     gw_check((const uint32_t[6]){0, 0, 0, 0, 0, cp->si->cbuf_mask}, false, 0, 0);
     contact_flush();
     vk_end_pass();
