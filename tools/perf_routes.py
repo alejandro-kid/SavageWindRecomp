@@ -665,29 +665,39 @@ def measure(game, args, log_path, route, run_dir, tag):
     return res
 
 
-SLOW_SHARE = 0.8  # (no frame cap: when the busiest part of the frame is under this share, the machine was slow, not the game)
+SLOW_SHARE = 0.8  # when the busiest part of the frame is under this share, the machine was slow, not the game
+CAP_SHARE = 0.8  # (frame cap) and the run is under this share of the cap: the cap is not what holds it back
 
 
-def capped(env):
-    """True when env (the --env list of VAR=value) sets SAVAGEWIND_FPS to a number above 0."""
+def frame_cap(env, environ=None):
+    """The frame cap the game runs with: the last SAVAGEWIND_FPS in env (the --env list of VAR=value, applied last by
+    launch), else SAVAGEWIND_FPS in environ (os.environ when None). 0.0 when unset, not a number or not above 0."""
+    if environ is None:
+        environ = os.environ
+    value = None
     for e in env:
-        name, _, value = e.partition('=')
+        name, _, val = e.partition('=')
         if name == 'SAVAGEWIND_FPS':
-            try:
-                return float(value) > 0
-            except ValueError:
-                return False
-    return False
+            value = val
+    if value is None:
+        value = environ.get('SAVAGEWIND_FPS')
+    try:
+        cap = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return cap if cap > 0 else 0.0
 
 
 def slow_run(res, cap):
-    """True when the run had no frame cap (cap False) and none of res['game_ms'], res['render_ms'], res['gpu_ms'],
-    res.get('recorder_ms', -1) reaches SLOW_SHARE * res['frame_ms_avg']. False when cap, when
-    res['frame_ms_avg'] <= 0 or when res['game_ms'] < 0."""
+    """True when none of res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1) reaches
+    SLOW_SHARE * res['frame_ms_avg'] and, with a frame cap (cap, frame_cap() above 0), res['fps_avg'] is under
+    CAP_SHARE * cap. False when res['frame_ms_avg'] <= 0 or when res['game_ms'] < 0."""
     f = res['frame_ms_avg']
-    if cap or f <= 0 or res['game_ms'] < 0:
+    if f <= 0 or res['game_ms'] < 0:
         return False
-    return max(res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1)) < SLOW_SHARE * f
+    if max(res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1)) >= SLOW_SHARE * f:
+        return False
+    return cap <= 0 or res['fps_avg'] < CAP_SHARE * cap
 
 
 def limiter(r):
@@ -759,7 +769,7 @@ def run_route(args, w, f, size, i, route, attempt):
         time.sleep(args.after_boot)
         res = measure(game, args, game_log(args, run_dir), route, run_dir, tag)
         res.update(config=args.config, size=size, run=i, others=len(set(busy) | set(others(args.tree))))
-        res['slow'] = int(slow_run(res, capped(args.env)))
+        res['slow'] = int(slow_run(res, frame_cap(args.env)))
         if res['slow'] and attempt == 1:
             raise RuntimeError('slow run: {limiter}, {fps_avg:.1f} fps (the machine, not the game); again'.format(**res))
         if attempt > 1:

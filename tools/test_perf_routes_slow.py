@@ -14,6 +14,9 @@ SLOW = {'frame_ms_avg': 36.2, 'game_ms': 11.6, 'render_ms': 10.9, 'gpu_ms': 8.0,
         'gpu_power_w': 55.0}
 NORMAL = {'frame_ms_avg': 11.3, 'game_ms': 7.3, 'render_ms': 7.0, 'gpu_ms': 10.5, 'recorder_ms': -1, 'fps_avg': 25.0,
           'gpu_power_w': 20.0}
+CAPPED_SLOW = {'frame_ms_avg': 53.65, 'game_ms': 11.54, 'render_ms': 9.45, 'gpu_ms': 9.0, 'recorder_ms': -1, 'fps_avg': 18.64}
+CAPPED_OK = {'frame_ms_avg': 16.67, 'game_ms': 7.36, 'render_ms': 7.35, 'gpu_ms': 8.06, 'recorder_ms': -1, 'fps_avg': 60.0}
+CAPPED_NEAR = {'frame_ms_avg': 17.99, 'game_ms': 8.49, 'render_ms': 8.02, 'gpu_ms': 8.33, 'recorder_ms': -1, 'fps_avg': 55.57}
 
 
 def measured(**extra):
@@ -31,25 +34,47 @@ class SlowRunTests(unittest.TestCase):
         with patch.object(routes, 'launch', return_value=(None, None)), patch.object(routes, 'Game'), \
                 patch.object(routes, 'wait_world'), patch.object(routes, 'measure', return_value=measured()), \
                 patch.object(routes, 'stop_game'), patch.object(routes, 'others', return_value=[]), \
-                patch.object(routes.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
+                patch.object(routes.time, 'sleep'), patch.dict(routes.os.environ, {}, clear=False), \
+                contextlib.redirect_stdout(io.StringIO()):
+            routes.os.environ.pop('SAVAGEWIND_FPS', None)
             return routes.run_route(args, w, MagicMock(), 's', 1, ('a', 'b'), attempt), w
 
     def test_slow_when_nothing_is_busy(self):
-        self.assertTrue(routes.slow_run(SLOW, False))
+        self.assertTrue(routes.slow_run(SLOW, 0.0))
 
     def test_gpu_bound_run_is_not_slow(self):
-        self.assertFalse(routes.slow_run(NORMAL, False))
-
-    def test_capped_run_is_never_slow(self):
-        self.assertFalse(routes.slow_run(SLOW, True))
+        self.assertFalse(routes.slow_run(NORMAL, 0.0))
 
     def test_unknown_parts_are_not_slow(self):
-        self.assertFalse(routes.slow_run(dict(SLOW, game_ms=-1), False))
+        self.assertFalse(routes.slow_run(dict(SLOW, game_ms=-1), 0.0))
 
-    def test_capped_reads_savagewind_fps(self):
-        self.assertTrue(routes.capped(['SAVAGEWIND_INPUT=x', 'SAVAGEWIND_FPS=60']))
-        self.assertFalse(routes.capped(['SAVAGEWIND_FPS=0']))
-        self.assertFalse(routes.capped([]))
+    def test_capped_slow_run_is_slow(self):
+        self.assertTrue(routes.slow_run(CAPPED_SLOW, 60.0))
+
+    def test_capped_run_at_the_cap_is_not_slow(self):
+        self.assertFalse(routes.slow_run(CAPPED_OK, 60.0))
+
+    def test_capped_run_near_the_cap_is_not_slow(self):
+        self.assertFalse(routes.slow_run(CAPPED_NEAR, 60.0))
+
+    def test_uncapped_rule_unchanged(self):
+        self.assertTrue(routes.slow_run(SLOW, 0.0))
+        self.assertFalse(routes.slow_run(NORMAL, 0.0))
+
+    def test_frame_cap_reads_env(self):
+        self.assertEqual(routes.frame_cap(['SAVAGEWIND_INPUT=x', 'SAVAGEWIND_FPS=60'], {}), 60.0)
+
+    def test_frame_cap_unset_zero_or_bad(self):
+        self.assertEqual(routes.frame_cap([], {}), 0.0)
+        self.assertEqual(routes.frame_cap(['SAVAGEWIND_FPS=0'], {}), 0.0)
+        self.assertEqual(routes.frame_cap(['SAVAGEWIND_FPS=x'], {}), 0.0)
+
+    def test_frame_cap_last_wins(self):
+        self.assertEqual(routes.frame_cap(['SAVAGEWIND_FPS=30', 'SAVAGEWIND_FPS=60'], {}), 60.0)
+
+    def test_frame_cap_from_environ(self):
+        self.assertEqual(routes.frame_cap([], {'SAVAGEWIND_FPS': '45'}), 45.0)
+        self.assertEqual(routes.frame_cap(['SAVAGEWIND_FPS=60'], {'SAVAGEWIND_FPS': '45'}), 60.0)
 
     def test_first_slow_attempt_is_retried(self):
         ok, w = self.run_route(1)
