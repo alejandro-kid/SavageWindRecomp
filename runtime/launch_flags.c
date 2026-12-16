@@ -2,6 +2,7 @@
 #include "launch_flags.h"
 
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -148,6 +149,70 @@ void lf_remove(LfList *l, int index) {
     if (index < 0 || index >= l->n) return;
     memmove(&l->flag[index], &l->flag[index + 1], (size_t)(l->n - index - 1) * sizeof l->flag[0]);
     l->n--;
+}
+
+bool lf_opt_on(const LfList *l, const char *opt) {
+    int i = lf_index(l, LF_OPT_ON);
+    if (i < 0) return false;
+    const char *e = l->flag[i].value;
+    size_t olen = strlen(opt);
+    for (;;) {
+        size_t len = strcspn(e, ",");
+        const char *eq = memchr(e, '=', len);
+        size_t nlen = eq ? (size_t)(eq - e) : len;
+        if (nlen == olen && !memcmp(e, opt, olen)) return eq ? atoi(eq + 1) != 0 : true;
+        if (!e[len]) return false;
+        e += len + 1;
+    }
+}
+
+// Appends one entry to out, after a comma unless it is the first; false when it does not fit.
+static bool opt_append(char *out, size_t cap, size_t *n, const char *fmt, ...) {
+    int w = snprintf(out + *n, cap - *n, "%s", *n ? "," : "");
+    if (w < 0 || (size_t)w >= cap - *n) return false;
+    size_t at = *n + (size_t)w;
+    va_list ap;
+    va_start(ap, fmt);
+    w = vsnprintf(out + at, cap - at, fmt, ap);
+    va_end(ap);
+    if (w < 0 || (size_t)w >= cap - at) return false;
+    *n = at + (size_t)w;
+    return true;
+}
+
+LfError lf_opt_on_set(LfList *l, const char *opt, const char *value) {
+    int i = lf_index(l, LF_OPT_ON);
+    const char *e = i >= 0 ? l->flag[i].value : "";
+    size_t olen = strlen(opt);
+    bool found = false;
+    char out[LF_VALUE_MAX];
+    size_t n = 0;
+    for (;;) {
+        size_t len = strcspn(e, ",");
+        if (len) {
+            const char *eq = memchr(e, '=', len);
+            size_t nlen = eq ? (size_t)(eq - e) : len;
+            if (nlen == olen && !memcmp(e, opt, olen)) {
+                if (!found && value) {
+                    if (!opt_append(out, sizeof out, &n, "%s=%s", opt, value)) return LF_ERR_VALUE_LONG;
+                }
+                found = true;
+            } else {
+                if (!opt_append(out, sizeof out, &n, "%.*s", (int)len, e)) return LF_ERR_VALUE_LONG;
+            }
+        }
+        if (!e[len]) break;
+        e += len + 1;
+    }
+    if (!found && !value) return LF_OK;
+    if (!found) {
+        if (!opt_append(out, sizeof out, &n, "%s=%s", opt, value)) return LF_ERR_VALUE_LONG;
+    }
+    if (!n) {
+        lf_remove(l, lf_index(l, LF_OPT_ON));
+        return LF_OK;
+    }
+    return lf_set(l, LF_OPT_ON, out);
 }
 
 int lf_parse(LfList *l, const char *text) {

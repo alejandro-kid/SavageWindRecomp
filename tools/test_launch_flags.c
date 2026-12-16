@@ -211,6 +211,76 @@ int main(void) {
     CHECK(n >= 1 && !strcmp(s[0]->name, dev));
     CHECK(lf_suggest("fsr", NULL, 0) == 0);
 
+    // ---- SAVAGEWIND_OPT_ON entries
+    {
+        // Nothing saved yet; the first set adds the variable
+        LfList l;
+        lf_clear(&l);
+        CHECK(!lf_opt_on(&l, "gsnap_cs_w"));
+        CHECK(lf_opt_on_set(&l, "gsnap_cs_w", "7") == LF_OK);
+        CHECK(lf_index(&l, LF_OPT_ON) >= 0);
+        CHECK_STR(l.flag[lf_index(&l, LF_OPT_ON)].value, "gsnap_cs_w=7");
+        CHECK(lf_opt_on(&l, "gsnap_cs_w"));
+
+        // The other entries stay as they are and in their order
+        LfList c3;
+        lf_clear(&c3);
+        CHECK(lf_set(&c3, LF_OPT_ON, "fb_barrier=2,gsnap_cs_w=3,xlate_lean") == LF_OK);
+        CHECK(lf_opt_on_set(&c3, "gsnap_cs_w", "7") == LF_OK);
+        CHECK_STR(c3.flag[lf_index(&c3, LF_OPT_ON)].value, "fb_barrier=2,gsnap_cs_w=7,xlate_lean");
+        CHECK(lf_opt_on(&c3, "gsnap_cs_w"));
+
+        // Removing the entry keeps the others
+        CHECK(lf_opt_on_set(&c3, "gsnap_cs_w", NULL) == LF_OK);
+        CHECK_STR(c3.flag[lf_index(&c3, LF_OPT_ON)].value, "fb_barrier=2,xlate_lean");
+        CHECK(!lf_opt_on(&c3, "gsnap_cs_w"));
+
+        // Removing the last entry removes SAVAGEWIND_OPT_ON and leaves the rest of the list alone
+        LfList c5;
+        lf_clear(&c5);
+        CHECK(lf_set(&c5, "SAVAGEWIND_FSR3", "0") == LF_OK);
+        CHECK(lf_set(&c5, LF_OPT_ON, "gsnap_cs_w=7") == LF_OK);
+        CHECK(lf_opt_on_set(&c5, "gsnap_cs_w", NULL) == LF_OK);
+        CHECK(lf_index(&c5, "SAVAGEWIND_OPT_ON") == -1);
+        CHECK(c5.n == 1);
+        CHECK_STR(c5.flag[lf_index(&c5, "SAVAGEWIND_FSR3")].value, "0");
+
+        // A value of 0 is off; a bare entry is on
+        LfList c6;
+        lf_clear(&c6);
+        CHECK(lf_set(&c6, LF_OPT_ON, "gsnap_cs_w=0") == LF_OK);
+        CHECK(!lf_opt_on(&c6, "gsnap_cs_w"));
+        lf_clear(&c6);
+        CHECK(lf_set(&c6, LF_OPT_ON, "fb_barrier,gsnap_cs_w") == LF_OK);
+        CHECK(lf_opt_on(&c6, "gsnap_cs_w"));
+
+        // Names match whole, not by prefix
+        LfList c7;
+        lf_clear(&c7);
+        CHECK(lf_set(&c7, LF_OPT_ON, "gsnap_cs_wx=5,cs_w=9") == LF_OK);
+        CHECK(!lf_opt_on(&c7, "gsnap_cs_w"));
+        CHECK(lf_opt_on_set(&c7, "gsnap_cs_w", "7") == LF_OK);
+        CHECK_STR(c7.flag[lf_index(&c7, LF_OPT_ON)].value, "gsnap_cs_wx=5,cs_w=9,gsnap_cs_w=7");
+
+        // The new value must fit in LF_VALUE_MAX
+        LfList c8;
+        lf_clear(&c8);
+        char opt120[121];
+        memset(opt120, 'a', 118);
+        memcpy(opt120 + 118, "=1", 3);
+        CHECK(lf_set(&c8, LF_OPT_ON, opt120) == LF_OK);
+        CHECK(lf_opt_on_set(&c8, "gsnap_cs_w", "7") == LF_ERR_VALUE_LONG);
+        CHECK_STR(c8.flag[lf_index(&c8, LF_OPT_ON)].value, opt120);
+
+        // Removing with no entry does nothing (does not create SAVAGEWIND_OPT_ON)
+        LfList c9;
+        lf_clear(&c9);
+        CHECK(lf_set(&c9, "SAVAGEWIND_FSR3", "0") == LF_OK);
+        CHECK(lf_opt_on_set(&c9, "gsnap_cs_w", NULL) == LF_OK);
+        CHECK_STR(c9.flag[lf_index(&c9, "SAVAGEWIND_FSR3")].value, "0");
+        CHECK(c9.n == 1);
+    }
+
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
