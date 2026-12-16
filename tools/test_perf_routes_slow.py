@@ -123,6 +123,17 @@ class SlowRunTests(unittest.TestCase):
         self.assertIn('(1 slow runs left out: the machine was slow)', out.getvalue())
         self.assertIn('| c | s | a | 1 |', out.getvalue())
 
+    def test_limiter_threshold(self):
+        row = {'frame_ms_avg': 10.0, 'render_ms': 1.0, 'gpu_ms': 1.0, 'recorder_ms': -1}
+        self.assertEqual(routes.limiter(dict(row, game_ms=7.9)), 'none (game 79%)')
+        self.assertEqual(routes.limiter(dict(row, game_ms=8.0)), 'game 80%')
+        self.assertEqual(routes.limiter(dict(row, game_ms=8.1)), 'game 81%')
+
+    def test_limiter_reads_slow_share(self):
+        row = {'frame_ms_avg': 10.0, 'game_ms': 8.1, 'render_ms': 1.0, 'gpu_ms': 1.0, 'recorder_ms': -1}
+        with patch.object(routes, 'SLOW_SHARE', 0.9):
+            self.assertEqual(routes.limiter(row), 'none (game 81%)')
+
 
 if __name__ == '__main__':
     unittest.main()
