@@ -88,6 +88,7 @@ typedef struct {
     uint32_t omap_target, omap_depth;
     int tex_slot[8192];           // texture index -> Metal slot + 1
     bool tex_weak[64];            // slot type only guessed (from a size query): the next sample decides
+    bool tex_lod[64];             // slot read by an LOD query (TMML): never a multisampled texture
     bool fail;
     bool branchy;  // program uses the pc state machine
     int ipa_mode;  // interpolation mode of the IPA being translated (-1 for plain loads)
@@ -578,6 +579,8 @@ static int tex_slot(Ctx *c, uint32_t index, int type, bool shadow, bool array) {
     if (index >= 8192) return 0;
     if (c->tex_slot[index]) {
         int s = c->tex_slot[index] - 1;
+        if (c->glsl && type == TEXTYPE_2D_MS && c->tex_lod[s])
+            fail(c, "texture %u used as two types", index);  // (no LOD query on a multisampled texture)
         if (type >= 0 && c->tex_weak[s]) {
             ShaderTexture *t = &c->info->tex[s];
             t->type = (uint8_t)type;
@@ -1092,6 +1095,9 @@ static void emit_tmml(Ctx *c, uint64_t w, uint32_t pc, bool bindless) {
     if (index < 0 || index >= 8192) { fail(c, "bindless tmml (handle not from c[2])"); return; }
     bool fresh = !c->tex_slot[index];
     int slot = tex_slot(c, (uint32_t)index, -1, false, false);  // a sample decides the type; this only reads the LOD
+    c->tex_lod[slot] = true;
+    if (c->info->tex[slot].type == TEXTYPE_2D_MS)
+        fail(c, "texture %u used as two types", index);
     if (fresh) { c->info->tex[slot].type = (uint8_t)type; c->info->tex[slot].is_array = dim & 1; }
     int n = c->info->tex[slot].type == TEXTYPE_1D || c->info->tex[slot].type == TEXTYPE_1D_ARRAY ? 1
           : c->info->tex[slot].type == TEXTYPE_2D || c->info->tex[slot].type == TEXTYPE_2D_ARRAY ? 2 : 3;
