@@ -20,7 +20,7 @@ class WindowTests(unittest.TestCase):
         log = root / 'log.txt'
         log.touch()
         args = SimpleNamespace(data_root=folder.name, duration=1, look_wait=1, settle=0, sample=0,
-                               no_trace=no_trace, trace_from_boot=from_boot, top=3)
+                               no_trace=no_trace, trace_from_boot=from_boot, top=3, arrival_presses=0)
         commands = []
         presents = iter((0, 100))
         peak = 10
