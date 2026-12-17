@@ -268,6 +268,9 @@ static bool write_time(float *now, float tod) {
     // explicit time override, so release can advance from any hour. The quest's game-data flag stays intact.
     uint8_t running = 1;
     if (!control_mem_poke((uintptr_t)now - 0xb8 + 0x14e, &running, sizeof running)) return false;
+    // Earlier still, while the cached flag at +0x14d is clear, TimeMgr::calc pins the clock at 5:15 (78.75) on every
+    // update and reloads that flag from game data. Lift it the same way, for this explicit override only.
+    if (!control_mem_poke((uintptr_t)now - 0xb8 + 0x14d, &running, sizeof running)) return false;
     *now = tod;
     return true;
 }
