@@ -325,18 +325,19 @@ void test_warp_hold_hour(float hour) {
         pending_tod = -1;
         if (now) {
             hold_time(now);
-            write_time(now, held_tod == 360 ? 0 : held_tod);
+            if (!write_time(now, held_tod == 360 ? 0 : held_tod)) pending_tod = held_tod;
         }
     }
 }
 
-// The current hour of the day (0..24), or -1 before the world exists; *held says whether it is being held.
+// The current hour of the day (0..24), or -1 before the world exists; *held says whether it is being held. A
+// requested hour the game could not take yet counts as current, so a freeze right after a set holds that hour.
 float test_warp_hour(bool *held) {
     read_test_time();
     if (held) *held = held_tod >= 0;
     float *now = time_of_day();
     if (!now) return -1.0f;
-    return (held_tod >= 0 ? held_tod : *now) / 15.0f;
+    return (held_tod >= 0 ? held_tod : pending_tod >= 0 ? pending_tod : *now) / 15.0f;
 }
 
 // Every presentation, before control_frame on both backends: attach a pending override to a newly loaded
@@ -348,7 +349,7 @@ void test_warp_frame(uint64_t frame) {
     float *now = time_of_day();
     if (!now) { frozen_manager = 0; return; }
     if (held_tod >= 0) hold_time(now);
-    else if (pending_tod >= 0 && !write_time(now, pending_tod == 360 ? 0 : pending_tod)) return;
+    if (pending_tod >= 0 && !write_time(now, pending_tod == 360 ? 0 : pending_tod)) return;  // (held too: retry)
     pending_tod = -1;
 }
 
