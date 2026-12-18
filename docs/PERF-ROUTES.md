@@ -119,9 +119,7 @@ python3 tools/perf_routes.py run --tree ~/sw-bench --exe ~/sw-bench/SavageWind-i
 
 There is no stack sampler on Linux: main and render busy ms are their CPU time per frame (`busy_from` = cpu; neither
 thread spins while it waits). The GPU clock, load and power come from amdgpu's sysfs files. Before each boot the
-script waits while any `savagewind` it did not start runs (the player's game). `--cache-reset <dir>` puts the data
-root's `cache/` back to a copy of `<dir>/cache` before each boot and starts the driver's on-disk shader cache (Mesa)
-from `<dir>/mesa`: a player's first boot after setup (copy both right after setup). `--visible` shows the window (a hidden window on a
+script waits while any `savagewind` it did not start runs (the player's game). `--cache-reset <dir>` puts the data root's `cache/` back to a copy of `<dir>/cache` before each boot and starts the driver's on-disk shader caches from `<dir>/mesa` (Mesa, `MESA_SHADER_CACHE_DIR`) and `<dir>/nvidia` (NVIDIA, `__GL_SHADER_DISK_CACHE_PATH` with `__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1`), or empty, inside each boot's folder, so `~/.cache/nvidia` is never used: a player's first boot after setup (copy them right after setup). `run` keeps the original `cache/` in `<out>/cache-original` and puts it back when it ends, even on an error; if that folder is already there, a previous run did not finish and `run` stops with code 2 until it is restored by hand. `boot` leaves the copy in place while the game runs. `--visible` shows the window (a hidden window on a
 Wayland desktop is not a fair measure); `--fullscreen` keeps fullscreen, as a Deck player has it.
 
 Hidden runs get background GPU clocks while someone uses the desktop: compare interleaved runs, and look at the

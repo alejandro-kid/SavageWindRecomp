@@ -201,8 +201,9 @@ def game_log(args, run_dir):
 
 def reset_cache(args, run_dir):
     """--cache-reset <dir>: the data root's shader caches put back as they were after setup (a player's first boot):
-    <dir>/cache becomes the data root's cache/, and the driver's on-disk shader cache (Mesa) starts as <dir>/mesa (as
-    setup's precompile left it) or empty."""
+    <dir>/cache becomes the data root's cache/, and the driver's on-disk shader caches (MESA_SHADER_CACHE_DIR and
+    __GL_SHADER_DISK_CACHE_PATH, with __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1) start as <dir>/mesa (as setup's
+    precompile left it) and <dir>/nvidia, or empty, both in the run's folder."""
     if not args.cache_reset:
         return {}
     dst = os.path.join(game_cwd(args), 'cache')
@@ -212,7 +213,13 @@ def reset_cache(args, run_dir):
     if os.path.isdir(os.path.join(args.cache_reset, 'mesa')):
         shutil.copytree(os.path.join(args.cache_reset, 'mesa'), mesa, symlinks=True)
     os.makedirs(mesa, exist_ok=True)
-    return {'MESA_SHADER_CACHE_DIR': mesa}
+    nvidia = os.path.join(run_dir, 'nvidia-cache')
+    if os.path.isdir(os.path.join(args.cache_reset, 'nvidia')):
+        shutil.copytree(os.path.join(args.cache_reset, 'nvidia'), nvidia, symlinks=True)
+    os.makedirs(nvidia, exist_ok=True)
+    return {'MESA_SHADER_CACHE_DIR': mesa,
+            '__GL_SHADER_DISK_CACHE_PATH': nvidia,
+            '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP': '1'}
 
 
 def one_per_core(cores):
@@ -752,20 +759,39 @@ def run_route(args, w, f, size, i, route, attempt):
 
 def run(args):
     os.makedirs(args.out, exist_ok=True)
-    out_csv = os.path.join(args.out, 'results.csv')
-    new = not os.path.exists(out_csv)
-    routes = [r for r in ROUTES if not args.routes or r[0] in args.routes]
-    with open(out_csv, 'a', newline='', encoding='utf-8') as f:
-        w = csv.DictWriter(f, FIELDS, extrasaction='ignore')
-        if new:
-            w.writeheader()
-        for i in range(args.first_run, args.first_run + args.runs):
-            for size in args.size:
-                for route in routes:
-                    for attempt in (1, 2):  # (one retry: a run whose game crashed or lost its camera)
-                        if run_route(args, w, f, size, i, route, attempt):
-                            break
-    return 0
+    backup = os.path.join(args.out, 'cache-original')
+    if args.cache_reset:
+        if os.path.exists(backup):
+            print('perf_routes: {} exists: a previous --cache-reset run did not put cache/ back; '
+                  'restore it by hand'.format(backup), file=sys.stderr)
+            return 2
+        os.makedirs(backup)
+        cache = os.path.join(game_cwd(args), 'cache')
+        if os.path.exists(cache):
+            shutil.copytree(cache, os.path.join(backup, 'cache'), symlinks=True)
+    try:
+        out_csv = os.path.join(args.out, 'results.csv')
+        new = not os.path.exists(out_csv)
+        routes = [r for r in ROUTES if not args.routes or r[0] in args.routes]
+        with open(out_csv, 'a', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, FIELDS, extrasaction='ignore')
+            if new:
+                w.writeheader()
+            for i in range(args.first_run, args.first_run + args.runs):
+                for size in args.size:
+                    for route in routes:
+                        for attempt in (1, 2):  # (one retry: a run whose game crashed or lost its camera)
+                            if run_route(args, w, f, size, i, route, attempt):
+                                break
+        return 0
+    finally:
+        if args.cache_reset:
+            cache = os.path.join(game_cwd(args), 'cache')
+            shutil.rmtree(cache, ignore_errors=True)
+            saved = os.path.join(backup, 'cache')
+            if os.path.exists(saved):
+                shutil.copytree(saved, cache, symlinks=True)
+            shutil.rmtree(backup)
 
 
 def boot(args):
@@ -889,8 +915,11 @@ def main(argv=None):
     rp.add_argument('--sample-us', type=int, default=2000, help='stack sample interval (us)')
     rp.add_argument('--exe', help='game executable (default: <tree>/build/savagewind[.exe]; Linux: an AppImage)')
     rp.add_argument('--data-root', help='SAVAGEWIND_DATA_ROOT for the game (a set-up data root of its own)')
-    rp.add_argument('--cache-reset', help='before each boot, the data root\'s cache/ replaced by a copy of <dir>/cache '
-                    'and the Mesa shader cache started from <dir>/mesa (or empty): a first boot after setup')
+    rp.add_argument('--cache-reset', help='before each boot, the data root\'s cache/ replaced by a copy of <dir>/cache, '
+                    'the Mesa shader cache started from <dir>/mesa and the NVIDIA one (__GL_SHADER_DISK_CACHE_PATH, '
+                    'with __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1) from <dir>/nvidia, or empty, both in the run\'s folder: '
+                    'a first boot after setup. run keeps the original cache/ in <out>/cache-original and puts it back '
+                    'when it ends; boot leaves the copy in place while the game runs')
     rp.add_argument('--look-wait', type=float, default=30, help='seconds to wait for a camera after a boot or hop')
     rp.add_argument('--trace-from-boot', action='store_true', help='frame trace from the first world frames to the end '
                     'of the window (the hitches of a first boot), not just the window')
