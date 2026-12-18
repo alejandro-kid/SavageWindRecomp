@@ -153,12 +153,22 @@ static void test_held_set_written_when_possible(void) {
     assert(test_warp_hour(&held) == 10.0f && held);
 }
 
+static void test_clock_is_the_game_clock(void) {
+    reset_between_tests(78.75f);
+    test_warp_hold_hour(10);
+    assert(test_warp_hour(NULL) == 10.0f);
+    assert(test_warp_clock() == 5.25f);
+    g_site.world_mgr = 0;
+    assert(test_warp_clock() == -1.0f);
+}
+
 int main(void) {
     unsetenv("SAVAGEWIND_TEST_TIME");
     test_freeze_after_failed_set_holds_requested();
     test_held_failed_set_survives_frames();
     test_hour_without_world();
     test_held_set_written_when_possible();
+    test_clock_is_the_game_clock();
     printf("test_time_hold: OK\n");
     return 0;
 }
