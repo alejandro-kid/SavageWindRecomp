@@ -477,3 +477,11 @@ int main(void) {
 #endif
     puts("PASS: native eligibility, invalid/stopped NVN contexts, balanced deferred scopes, zero guest cost, CPU preservation and lifetime reset");
 }
+
+// The synthetic guest memory sits at a fixed guest address, inside the shadow gap AddressSanitizer keeps
+// inaccessible: let the fixed mapping there succeed.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+const char *__asan_default_options(void) { return "protect_shadow_gap=0"; }
+#endif
+#endif
