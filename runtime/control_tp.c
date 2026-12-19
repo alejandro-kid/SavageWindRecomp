@@ -68,6 +68,8 @@ static uint64_t hold_t0;
 static _Atomic uint64_t hold_cell;                  // where the hold writes Link's position (the teleport's address)
 static __thread int in_gate;
 static float cam_off[3];                    // the camera target's offset from Link before the jump (kept during the hold)
+#define LOAD_CENTER_PINNED_AT 0x27c         // vec3 in the map loader's centre object: the point an area pinned it to
+#define LOAD_CENTER_PIN 0x288               // s32 there: > 0 while an area pins the centre
 
 // Called by the game's ground question (tools/patches.py _tp_gate) on the game's thread.
 int rt_tp_gate_begin(void) {
@@ -75,7 +77,22 @@ int rt_tp_gate_begin(void) {
     in_gate = 1;
     return 1;
 }
+// An area can pin the centre the game loads the map's collision around (g_site.load_center) to a point, and lets it go
+// when Link walks out. A teleport does not walk out: the centre stayed behind, the ground at the target never loaded
+// and the hold timed out. A pin far from the target is let go, as walking out would.
+static void hold_unpin(void) {
+    uint64_t lc = 0;
+    int32_t pin = 0;
+    float at[3];
+    if (!g_site.load_center || !control_mem_peek(g_site.load_center, &lc, sizeof lc) || !lc) return;
+    if (!control_mem_peek(lc + LOAD_CENTER_PIN, &pin, sizeof pin) || pin <= 0) return;
+    if (!control_mem_peek(lc + LOAD_CENTER_PINNED_AT, at, sizeof at)) return;
+    if (hypotf(at[0] - target[0], at[2] - target[2]) < HOLD_DIST) return;
+    pin = 0;
+    control_mem_poke(lc + LOAD_CENTER_PIN, &pin, sizeof pin);
+}
 static void hold_write(void) {  // keep Link at the target, and the fall (damage is the drop from the highest point) from building up
+    hold_unpin();
     uint64_t cell = atomic_load(&hold_cell);
     if (!cell) return;
     control_mem_poke(cell, target, sizeof target);
