@@ -158,3 +158,77 @@ shaders), fullscreen 1280x800, uncapped; the recorder thread off (it does not st
   (20, 1.4 s, up to 170 ms with 99-236 builds in one frame; 270-706 built in 45 s despite setup's precompile).
 
 The full report (PC comparison, hitch lists, targets) is in the maintainers' Alpha 5 notes.
+
+## Soak
+
+`perf_routes.py soak` is a long unattended session: one boot, then a cyclic tour of teleport points for the requested
+hours, with periodic samples in CSV and a verdict on duration, process life, control answers and the memory slopes.
+
+```
+python tools/perf_routes.py soak --save <save folder> --out <dir> --points x,y,z [x,y,z ...] [--hours 2] ...
+```
+
+The game starts once, hidden as in `run`, at `--place` (`SAVAGEWIND_TEST_WARP`), and the world waits to appear with
+the usual boot timeout. From that moment until `--hours` have passed, it cycles through `--points`: at each point it
+sends `teleport x y z` and polls `teleport status` up to 130 s for `done`, `failed` or `idle` (the runtime's hold
+gives up at 120 s; no answer is `timeout`, and an error reply such as `Teleport in progress` is `error`), turns `fly on`,
+and then takes one sample every `--interval` seconds until `--dwell` seconds at the point have passed. A teleport that
+is not `done` does not stop the session. The save is copied for the boot as in `run`: `--save` is never used in place
+and the copy lives in `<out>/soak/save`.
+
+Each sample goes in `<out>/soak/soak.csv` (columns `t_s`, `point`, `teleport`, `alive`, `answer_ms`, `fps_avg`,
+`p99_ms`, `max_ms`, `over50`, `rss_mb`, `gpu_local_mb`, `gpu_host_mb`, `sys_used_mb`, `x`, `y`, `z`, `message`,
+`presses`, `retry`, `clock`, `game_menu`), flushed row by row. The first row after a teleport carries its status
+(`done`, `failed`, `idle`, `timeout` or `error`), together with its `message`, `presses` and `retry`; later rows carry
+`teleport` `''`, `message` `''`, `presses` `0` and `retry` `''`. `message` is the error reply's text for `error`, else
+the `message` field of one more `teleport status` query (`''` if absent or on error); `presses` counts the A presses
+sent after a failed teleport and `retry` is the last retry's status (`''` with no retry). `clock` and `game_menu` come
+from the `state` reply (`-1` if absent). If the process is gone the row has `alive` 0 and the session stops; if
+`state` gets no answer for `--hang` seconds (retrying on a new connection) the row has `alive` 2 and the session
+stops. Otherwise `alive` is 1, `state` is timed as `answer_ms`, and RSS, GPU local and host memory, system memory,
+frame stats (`frames`, at most 60 s), and position are recorded (`-1` when a value is absent or its query fails). A
+`failed` teleport presses A and retries the same teleport up to `--arrival-presses` times: an event that waits for a
+button holds the character in place, and the scripted run ignores the keyboard and controllers, so only a scripted
+press can clear it.
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--place` | str | `plateau` | `SAVAGEWIND_TEST_WARP` place of the boot |
+| `--points` | str, one or more, required | — | teleport targets, each `x,y,z` |
+| `--hours` | float | `2.0` | session length after the world appears |
+| `--dwell` | float | `300` | seconds at each point |
+| `--interval` | float | `10` | seconds between samples (must be in (0, 60]) |
+| `--warmup-min` | float | `10` | minutes left out of the memory slopes |
+| `--max-slope` | float | `25` | memory growth allowed, MB per hour |
+| `--hang` | float | `60` | seconds without an answer that count as a hang |
+
+`soak` takes the same common options as `boot` (including `--save`, `--ini`, `--out`, `--tree`, `--exe`,
+`--data-root`, `--size`, `--visible`, `--fullscreen`) and resolves paths and the default `--ini` like `run`. A bad
+`--points` or an `--interval` outside (0, 60] prints `soak: <error>` to stderr and exits 2 before starting anything.
+
+### Verdict
+
+At the end `<out>/soak/soak_verdict.txt` holds one `key: value` line per key, in this order, and the same lines are
+printed:
+
+| Key | Meaning |
+|---|---|
+| `duration_h` | last row's `t_s` divided by 3600 (`0.0` with no rows) |
+| `died` | `True` if any row has `alive` 0 |
+| `hung` | `True` if any row has `alive` 2 |
+| `rss_slope_mb_h` | Theil–Sen slope of `rss_mb` in MB/h over rows with `alive` 1, `t_s` at or after the warm-up and a non-negative value; `None` with no slope |
+| `gpu_slope_mb_h` | same slope over `gpu_local_mb`; `None` with no slope |
+| `teleport_failures` | number of rows whose `teleport` is neither `''` nor `done` (reported, not a failure reason) |
+| `teleport_recovered` | number of rows whose `teleport` is `failed` and `retry` is `done` (reported, not a failure reason) |
+| `ok` | `True` when `reasons` is empty |
+| `reasons` | list of the applicable reasons below, in order |
+
+The reasons, in order, are `process died`, `game stopped answering`, `short: <duration_h> h of <hours> h` (when
+`duration_h < hours - 1/60`), `rss grows <slope> MB/h (max <max_slope>)` (when the RSS slope exceeds `--max-slope`),
+and `gpu memory grows <slope> MB/h (max <max_slope>)` (when the GPU local memory slope exceeds it).
+
+Exit codes: `0` if the verdict is `ok`, `1` if it is not, and `2` if no world appeared (prints
+`soak: no world: <error>` and writes no verdict) or if `--points`/`--interval` are invalid. The game is always
+stopped at the end.
