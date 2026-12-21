@@ -5210,8 +5210,25 @@ int ui_run(void) {
 
 // (game threads present while others submit; the window loop re-presents)
 void backend_present(NvnTexture *t) { backend_present_frame(t, 0); }
+// SAVAGEWIND_TEST_HANG=<frame>,<seconds> (tests): at that presented frame the presenting game thread sleeps that long,
+// once, while the window runs on: a hung game for the [hang-watch] warning and tools/linux/test_run.sh's stacks
+static void test_hang(void) {
+    static int init;
+    static long at, secs;
+    if (!init) {
+        init = 1;
+        const char *e = getenv("SAVAGEWIND_TEST_HANG");
+        if (!e || sscanf(e, "%ld,%ld", &at, &secs) != 2 || secs <= 0) at = 0;
+    }
+    if (at > 0 && total_frames >= (uint64_t)at) {
+        at = 0;
+        LOG("[test] hang: no present for %ld s\n", secs);
+        SDL_Delay((Uint32)secs * 1000);
+    }
+}
 // (frame: NVIDIA Reflex's id of the game's frame, reflex.c; 0: none)
 void backend_present_frame(NvnTexture *t, uint64_t frame) {
+    test_hang();
     gpu_lock();
     present_locked(t, frame);
     gpu_unlock();

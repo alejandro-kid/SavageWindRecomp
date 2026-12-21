@@ -8,6 +8,9 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #endif
 
 #include "gamebuild.h"
@@ -449,6 +452,11 @@ int main(int argc, char **argv) {
     crash_handler_install();
 #endif
     if (cli_applies_launch_options(cmd)) launch_flags_boot(argc, argv);  // the saved launch options (runtime/launch_flags.h): in the environment before anything reads it
+#ifdef __linux__
+    // SAVAGEWIND_ALLOW_PTRACE=1 (tests): any process of the user may attach a debugger, as tools/linux/test_run.sh does
+    // to dump a hung game's stacks (with kernel.yama.ptrace_scope = 1 only an ancestor may otherwise)
+    if (getenv("SAVAGEWIND_ALLOW_PTRACE") && atoi(getenv("SAVAGEWIND_ALLOW_PTRACE"))) prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+#endif
     // -dev (or --dev; a Steam launch option too): the console's developer commands and cheats, as SAVAGEWIND_DEV=1
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "-dev") || !strcmp(argv[i], "--dev")) setenv("SAVAGEWIND_DEV", "1", 1);
