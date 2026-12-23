@@ -5157,6 +5157,25 @@ static void ui_event(const SDL_Event *e) {
     input_handle_event(e);
 }
 
+// No frame for HANG_WATCH_MS while the window still runs (#952: the picture stopped selling to a merchant, the
+// window still took focus and the mouse): what each of the game's threads waits for goes to the log, once
+// per stop, so a player's log shows where it hung. SAVAGEWIND_HANG_WATCH=<seconds>, 0 off.
+static void hang_watch(void) {
+    static int watch_s = -1;
+    static uint64_t seen = ~0ull, since;
+    static bool dumped;
+    if (watch_s < 0) watch_s = getenv("SAVAGEWIND_HANG_WATCH") ? atoi(getenv("SAVAGEWIND_HANG_WATCH")) : 10;
+    uint64_t now = SDL_GetTicks();
+    bool shown = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+    if (total_frames != seen || !shown) seen = total_frames, since = now, dumped = false;
+    else if (watch_s > 0 && !dumped && total_frames > 300 && now - since >= (uint64_t)watch_s * 1000) {
+        dumped = true;
+        LOG("[hang-watch] no frame for %d s (frame %llu): the game's threads\n", watch_s, (unsigned long long)total_frames);
+        extern void kernel_dump_threads_try(void);  // runtime/kernel.c
+        kernel_dump_threads_try();
+    }
+}
+
 int ui_run(void) {
     ui_window_init();
     ui_window_show();  // (made hidden for a boot picture that couldn't be shown)
@@ -5176,6 +5195,7 @@ int ui_run(void) {
             menu_apply_window_requests(window);
             extern void input_mouse_update(SDL_Window *w);  // runtime/hle/input.c: hold the cursor while the game has it
             input_mouse_update(window);
+            hang_watch();
             uint64_t next = t0 + (uint64_t)poll_ms * 1000000, now = SDL_GetTicksNS();
             if (now < next) SDL_DelayNS(next - now);
             continue;
@@ -5188,23 +5208,7 @@ int ui_run(void) {
         menu_apply_window_requests(window);
         extern void input_mouse_update(SDL_Window *w);  // runtime/hle/input.c: hold the cursor while the game has it
         input_mouse_update(window);
-        {   // No frame for HANG_WATCH_MS while the window still runs (#952: the picture stopped selling to a merchant, the
-            // window still took focus and the mouse): what each of the game's threads waits for goes to the log, once
-            // per stop, so a player's log shows where it hung. SAVAGEWIND_HANG_WATCH=<seconds>, 0 off.
-            static int watch_s = -1;
-            static uint64_t seen = ~0ull, since;
-            static bool dumped;
-            if (watch_s < 0) watch_s = getenv("SAVAGEWIND_HANG_WATCH") ? atoi(getenv("SAVAGEWIND_HANG_WATCH")) : 10;
-            uint64_t now = SDL_GetTicks();
-            bool shown = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
-            if (total_frames != seen || !shown) seen = total_frames, since = now, dumped = false;
-            else if (watch_s > 0 && !dumped && total_frames > 300 && now - since >= (uint64_t)watch_s * 1000) {
-                dumped = true;
-                LOG("[hang-watch] no frame for %d s (frame %llu): the game's threads\n", watch_s, (unsigned long long)total_frames);
-                extern void kernel_dump_threads_try(void);  // runtime/kernel.c
-                kernel_dump_threads_try();
-            }
-        }
+        hang_watch();
     }
 }
 
