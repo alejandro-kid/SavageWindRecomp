@@ -1,0 +1,56 @@
+# Test builds only, on this branch: the Windows zip of `test` and of the frame generation branch, made as nightly.yml
+# makes it. Not signed and not published: they are the run's artifacts. No game code or Nintendo data in them.
+name: Windows test zip
+
+on:
+  push:
+    branches: [prueba/windows-zip]
+
+permissions:
+  contents: read
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: pr, ref: aec478d84d8d6639cb43b278c16748b2579fea4a }
+          - { name: test, ref: b8da941b }
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git checkout --detach ${{ matrix.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make git zip unzip mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader
+            mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-compiler-rt
+            mingw-w64-ucrt-x86_64-llvm-tools
+      - name: Dependencies, generator helper, compiler
+        run: |
+          make deps-windows
+          make gen-helper GEN_PY="$(cygpath -u "$pythonLocation")/python.exe"
+          tools/fetch_zig.sh
+          python3 tools/fetch_fsr_dlls.py
+      - name: Package
+        run: make dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SavageWind-${{ matrix.name }}-windows
+          path: build/dist/SavageWind-*-windows.zip
+          if-no-files-found: error
+          retention-days: 14
