@@ -18,15 +18,14 @@ jobs:
       matrix:
         include:
           - { name: pr, ref: aec478d84d8d6639cb43b278c16748b2579fea4a }
-          - { name: test, ref: b8da941b }
+          - { name: test, ref: b8da941b895b77b813dfa51e3320d8556df6b3c9 }
     defaults:
       run:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      - run: git checkout --detach ${{ matrix.ref }}
+          ref: ${{ matrix.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
