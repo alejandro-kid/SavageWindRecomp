@@ -2068,15 +2068,16 @@ static float g_hdr_white = 200;       // nits SDR white is shown at
 static VkFormat hdr_format;
 static VkImage hdr_sc_images[8];      // the swapchain's own images while g_hdr
 static VkImageView hdr_sc_views[8];
-static VmaAllocation hdr_mem[8];      // g_vk.sc_images' memory while g_hdr
+static VmaAllocation hdr_mem;         // the memory of the 8-bit image all of g_vk.sc_images are while g_hdr
 static uint32_t hdr_count;
 // The game's float picture (linear, HUD included) for an HDR frame, and the passes that turn it into PQ code values on
 // the HDR10 swapchain. The game's 8-bit present image is still made (g_vk.sc_images): the overlay menu is drawn there
 // and composed after the picture; its white is the HUD/menu white (hdr_ui_nits).
-static VkImage hdr_game_images[8];
-static VkImageView hdr_game_views[8];
-static VmaAllocation hdr_game_mem[8];
-static uint32_t hdr_game_count;
+// A single one of each, whatever the swapchain's count: a frame starts from a clear, and its barriers wait for the last
+// one's reads.
+static VkImage hdr_game_image;
+static VkImageView hdr_game_view;
+static VmaAllocation hdr_game_mem;
 static VkSampler hdr_pres_sampler;
 static VkDescriptorSetLayout hdr_pres_dsl;
 static VkPipelineLayout hdr_pq_layout, hdr_ui_layout;
@@ -2394,47 +2395,47 @@ static bool hdr_pipeline(VkFormat fmt) {
     return hdr_pipe != VK_NULL_HANDLE;
 }
 
-// The 8-bit images drawn into while the swapchain is HDR10 (and their views), gone with the swapchain they served
+// The images drawn into while the swapchain is HDR10 (and the views), gone with the swapchain they served
 static void hdr_release(void) {
-    for (uint32_t i = 0; i < hdr_count; i++) {
+    if (!hdr_count) return;
+    for (uint32_t i = 0; i < hdr_count; i++)
         vkDestroyImageView(g_vk.dev, hdr_sc_views[i], NULL);
-        vmaDestroyImage(g_vk.vma, g_vk.sc_images[i], hdr_mem[i]);
-    }
-    for (uint32_t i = 0; i < hdr_game_count; i++) {
-        vkDestroyImageView(g_vk.dev, hdr_game_views[i], NULL);
-        vmaDestroyImage(g_vk.vma, hdr_game_images[i], hdr_game_mem[i]);
-    }
-    hdr_count = hdr_game_count = 0;
+    vkDestroyImageView(g_vk.dev, hdr_game_view, NULL);
+    vmaDestroyImage(g_vk.vma, g_vk.sc_images[0], hdr_mem);
+    vmaDestroyImage(g_vk.vma, hdr_game_image, hdr_game_mem);
+    hdr_count = 0;
 }
 
 static void hdr_make_images(uint32_t n, VkExtent2D ext) {
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                            .format = VK_FORMAT_B8G8R8A8_UNORM, .extent = {ext.width, ext.height, 1}, .mipLevels = 1,
+                            .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    VkImage sc_image;
+    VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &sc_image, &hdr_mem, NULL));
+    // The game's float picture for an HDR frame: linear, at the window's size.
+    VkImageCreateInfo gi = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                            .format = VK_FORMAT_R16G16B16A16_SFLOAT, .extent = {ext.width, ext.height, 1},
+                            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                            .tiling = VK_IMAGE_TILING_OPTIMAL,
+                            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+    VK_CHECK(vmaCreateImage(g_vk.vma, &gi, &ai, &hdr_game_image, &hdr_game_mem, NULL));
+    VkImageViewCreateInfo gv = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = hdr_game_image,
+                                .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VK_CHECK(vkCreateImageView(g_vk.dev, &gv, NULL, &hdr_game_view));
     for (uint32_t i = 0; i < n; i++) {
         hdr_sc_images[i] = g_vk.sc_images[i];  // (the swapchain's)
         VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = hdr_sc_images[i],
                                     .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = hdr_format,
                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         VK_CHECK(vkCreateImageView(g_vk.dev, &vi, NULL, &hdr_sc_views[i]));
-        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-                                .format = VK_FORMAT_B8G8R8A8_UNORM, .extent = {ext.width, ext.height, 1}, .mipLevels = 1,
-                                .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
-        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-        VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &g_vk.sc_images[i], &hdr_mem[i], NULL));
-        // The game's float picture for an HDR frame: linear, at the window's size.
-        VkImageCreateInfo gi = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-                                .format = VK_FORMAT_R16G16B16A16_SFLOAT, .extent = {ext.width, ext.height, 1},
-                                .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-                                .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
-        VK_CHECK(vmaCreateImage(g_vk.vma, &gi, &ai, &hdr_game_images[i], &hdr_game_mem[i], NULL));
-        VkImageViewCreateInfo gv = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = hdr_game_images[i],
-                                    .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT,
-                                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-        VK_CHECK(vkCreateImageView(g_vk.dev, &gv, NULL, &hdr_game_views[i]));
+        g_vk.sc_images[i] = sc_image;
     }
-    hdr_count = hdr_game_count = n;
+    hdr_count = n;
 }
 
 static void create_swapchain(void) {
@@ -3642,14 +3643,14 @@ static void hdr_pass_draw(VkCommandBuffer cb, VkPipeline p, VkPipelineLayout l, 
     rec_CmdDraw(cb, 3, 1, 0, 0);
 }
 
-// After the game's frame, the float picture in hdr_game_images[i] into the HDR10 swapchain. menu: g_vk.sc_images[i]
+// After the game's frame, the float picture in hdr_game_image into the HDR10 swapchain. menu: g_vk.sc_images[i]
 // holds the overlay menu (premultiplied sRGB over a clear 0) and is blended on at the UI white.
 static void hdr_game_write(VkCommandBuffer cb, uint32_t i, bool menu) {
     if (!hdr_present_init()) {
         image_barrier(cb, hdr_sc_images[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         return;
     }
-    image_barrier(cb, hdr_game_images[i], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    image_barrier(cb, hdr_game_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if (menu) image_barrier(cb, g_vk.sc_images[i], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -3669,7 +3670,7 @@ static void hdr_game_write(VkCommandBuffer cb, uint32_t i, bool menu) {
     nits[3] = nits[0];  // the display peak is the final cap for every element: scene, flashes, particles, menu
     static int logged;
     if (!logged++) LOG("[hdr] present: paper white %.0f nits, peak %.0f nits (final cap)\n", nits[2], nits[0]);
-    hdr_pass_draw(cb, hdr_pq_pipe, hdr_pq_layout, hdr_game_views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nits);
+    hdr_pass_draw(cb, hdr_pq_pipe, hdr_pq_layout, hdr_game_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nits);
     if (menu) hdr_pass_draw(cb, hdr_ui_pipe, hdr_ui_layout, g_vk.sc_views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nits);
     rec_CmdEndRendering(cb);
     vk_dyn_forget();
@@ -3717,10 +3718,10 @@ static _Atomic bool window_occluded;  // (set in window_event_log)
 // The image the frame is drawn into: the game's float picture for an HDR frame, else the 8-bit window image (game
 // frames without a float source: menus, movies, the start screen; it is also where the overlay menu is drawn).
 static VkImage frame_image(void) {
-    return cur_frame.hdr_game ? hdr_game_images[cur_frame.image] : g_vk.sc_images[cur_frame.image];
+    return cur_frame.hdr_game ? hdr_game_image : g_vk.sc_images[cur_frame.image];
 }
 static VkImageView frame_view(void) {
-    return cur_frame.hdr_game ? hdr_game_views[cur_frame.image] : g_vk.sc_views[cur_frame.image];
+    return cur_frame.hdr_game ? hdr_game_view : g_vk.sc_views[cur_frame.image];
 }
 static VkFormat frame_format(void) {
     return cur_frame.hdr_game ? VK_FORMAT_R16G16B16A16_SFLOAT : g_vk.sc_format;
@@ -3792,12 +3793,13 @@ static bool frame_begin(const float clear[4], bool hdr_game) {
         return false;
     }
     cur_frame.acquired = acquire_sem[slot];
-    cur_frame.hdr_game = hdr_game && g_hdr && cur_frame.image < hdr_game_count;
+    cur_frame.hdr_game = hdr_game && g_hdr;
     slot_seq[slot] = vk_pending_seq();
     VkCommandBuffer cb = vk_cmd();
     // The window pass reads the game's image, written by an earlier submission's passes: only the full barrier that
     // ends an upload command buffer made those writes visible, when this submission had uploads (validation:
-    // READ_AFTER_WRITE on the present draw once the recorder thread changed when they come)
+    // READ_AFTER_WRITE on the present draw once the recorder thread changed when they come). With HDR the image
+    // drawn into is the same one every frame: this barrier, among others, keeps two frames apart.
     vk_full_barrier(cb);
     image_barrier(cb, frame_image(), VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = frame_view(),
@@ -3884,12 +3886,12 @@ static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
 static void save_hdr_game_image(VkCommandBuffer cb, VkSpan *out) {
     uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
     *out = vk_readback((uint64_t)w * h * 8);
-    image_barrier(cb, hdr_game_images[cur_frame.image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    image_barrier(cb, hdr_game_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy rg = {.bufferOffset = out->off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .imageExtent = {w, h, 1}};
-    rec_CmdCopyImageToBuffer(cb, hdr_game_images[cur_frame.image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out->buf, 1, &rg);
-    image_barrier(cb, hdr_game_images[cur_frame.image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    rec_CmdCopyImageToBuffer(cb, hdr_game_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out->buf, 1, &rg);
+    image_barrier(cb, hdr_game_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
