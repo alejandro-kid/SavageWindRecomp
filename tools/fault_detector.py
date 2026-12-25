@@ -2,22 +2,23 @@
 """Fault detector: read a results folder and write a package only if something went wrong.
 
 Standard library only (Python 3.8+). Looks at the per-frame traces (*_frames.csv, runtime/control_prof.c) and the logs
-(log.txt, log.txt.gz, game.log, run.log) under a results folder. Docs: docs/FAULT-DETECTOR.md.
+(log.txt, log.txt.gz, game.log, run.log, test_run.log) under a results folder. Docs: docs/FAULT-DETECTOR.md.
 
   fault_detector.py <results_dir> [--out DIR] [--floor-ms 16]
 
 A hitch is a frame over median + max(6 * MAD, floor) of the series' frame times; its cause comes from
 perf_routes.hitch_cause. Error lines (Vulkan, shaders, GPU memory, process failure) are classified by category. With no
-anomaly nothing is written and the exit code is 0; with anomalies the package (report.md, log_excerpt.txt, settings.ini)
-goes to --out (default <results_dir>/fault_report) and the exit code is 1; 2 means no such folder or nothing to read.
+anomaly nothing is written and the exit code is 0; with anomalies the package (report.md, log_excerpt.txt, settings.ini,
+stacks.txt if present) goes to --out (default <results_dir>/fault_report) and the exit code is 1; 2 means no such folder or
+nothing to read.
 Routes are named by their number in perf_routes.ROUTES, never by name.
 """
 import argparse
 import csv
+import getpass
 import gzip
 import os
 import re
-import shutil
 import statistics
 import sys
 
@@ -30,7 +31,8 @@ MAD_K = 6.0
 FLOOR_MS = 16.0
 MIN_ROWS = 10  # a series with fewer frames (after dropping the first) is skipped
 
-LOGS = ('log.txt', 'log.txt.gz', 'game.log', 'run.log')
+LOGS = ('log.txt', 'log.txt.gz', 'game.log', 'run.log', 'test_run.log')
+STACKS = 'stacks.txt'
 INIS = ('settings.ini', 'savagewind.ini')
 CUT = '[log] this log reached'
 PRECOMPILE = re.compile(r'\[precompile\].*?(\d+) failed')
@@ -47,6 +49,8 @@ def classify(line):
     m = PRECOMPILE.search(line)
     if m and int(m.group(1)) > 0:
         return 'graphics'
+    if line.startswith(('[hang-watch]', '[test_run] hung')):
+        return 'hang'
     if '*** signal ' in line or 'FATAL: ' in line:
         return 'crash'
     return None
@@ -136,13 +140,45 @@ def analyse(root, floor_ms):
         hitches += [(tag, h, threshold) for h in hits]
     for path in logs:
         rel = mask_path(os.path.relpath(path, root))
+        romfs = False
         for n, line in enumerate(read_log(path), 1):
             if CUT in line:
                 cut.append(rel)
+            if 'last RomFS files read (newest last):' in line:
+                romfs = True
+                continue
+            if romfs and line.startswith('  '):
+                continue
+            romfs = False
             cat = classify(line)
             if cat:
                 errors.append((rel, n, cat, line))
     return hitches, errors, skipped, cut, inis
+
+
+def redact(text):
+    """Text with the home folder as `~` and the user name as `<user>`."""
+    try:
+        home = os.path.expanduser('~')
+    except Exception:  # noqa: BLE001  (a failed lookup leaves that replacement out)
+        home = ''
+    if home and home != '/':
+        text = text.replace(home, '~')
+    try:
+        user = getpass.getuser()
+    except Exception:  # noqa: BLE001  (a failed lookup leaves that replacement out)
+        user = ''
+    if len(user) >= 3:
+        text = text.replace(user, '<user>')
+    return text
+
+
+def find_stacks(root):
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        if STACKS in files:
+            return os.path.join(d, STACKS)
+    return None
 
 
 def write_package(out, root, hitches, errors, skipped, cut, inis):
@@ -165,14 +201,24 @@ def write_package(out, root, hitches, errors, skipped, cut, inis):
     if skipped:
         md += [f'Series skipped (fewer than {MIN_ROWS} frames): '
                + ', '.join(f'{route_of(t)[1]} ({route_label(route_of(t)[0])})' for t in skipped), '']
+    stacks = find_stacks(root)
+    if stacks:
+        md += ['Stacks: stacks.txt', '']
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, 'report.md'), 'w', encoding='utf-8') as f:
-        f.write('\n'.join(md))
+        f.write(redact('\n'.join(md)))
     with open(os.path.join(out, 'log_excerpt.txt'), 'w', encoding='utf-8') as f:
-        for rel, n, cat, line in errors:
-            f.write(f'{rel}:{n}: {line}\n')
+        f.write(redact(''.join(f'{rel}:{n}: {line}\n' for rel, n, cat, line in errors)))
     if inis:
-        shutil.copyfile(inis[0], os.path.join(out, 'settings.ini'))
+        with open(inis[0], encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        with open(os.path.join(out, 'settings.ini'), 'w', encoding='utf-8') as f:
+            f.write(redact(text))
+    if stacks:
+        with open(stacks, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        with open(os.path.join(out, 'stacks.txt'), 'w', encoding='utf-8') as f:
+            f.write(redact(text))
 
 
 def main(argv=None):
