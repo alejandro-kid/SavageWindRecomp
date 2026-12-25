@@ -101,6 +101,7 @@ bool vk_pso_add(int kind, uint64_t id0, uint64_t id1, const void *state, size_t 
 bool vk_pso_fragment_key(const void *state, size_t n, ShaderKey *key) { return false; }
 void vk_pso_flush(void) {}
 void vk_pso_rewarm(void) { rewarms++; }
+bool rtr_supported(void) { return true; }
 int shader_archive_find(const SaSet *set, uint64_t hash) { return -1; }
 bool shader_archive_scan(const char *romfs, SaSet *set, void (*progress)(float, void *), void *user, char *why, size_t n) {
     static SaShader shaders[N];
