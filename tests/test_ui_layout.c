@@ -468,6 +468,12 @@ int main(void) {
     init.x[0] = commands; hle_nvnCommandBufferEndRecording(&init);
     init.x[0] = commands; hle_nvnCommandBufferFinalize(&init);
     assert(!ui_layout_begin(&c) && !g_command_buffers);
+    init.x[0] = commands; hle_nvnCommandBufferInitialize(&init);
+    use_guest_chunk(cb_of(commands), 0x1000, 0x100);  // a shadow of guest memory [0x1000, 0x1100)
+    cmdbuf_pool_gone(0x1000, 0x1100);                 // its pool goes: the shadow dies, the buffer still holds it
+    assert(cb_of(commands)->shadow->dead && cb_of(commands)->shadow->users == 1);
+    NvnCmdBuf other = {0};
+    use_guest_chunk(&other, 0x2000, 0x100);           // takes the freed slot: only the buffer points at the dead shadow
     cmdbuf_shadow_reset();
     assert(!g_command_buffers);
 #ifdef _WIN32

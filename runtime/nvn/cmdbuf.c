@@ -71,6 +71,8 @@ typedef struct Shadow {
 
 static Shadow **g_live;  // shadows of guest memory, sorted by lo, never overlapping
 static int g_nlive, g_caplive;
+static Shadow **g_anon;  // shadows of no guest memory: nothing kills their lists, so they live until a reboot
+static int g_nanon, g_capanon;
 static HBlock *g_free;   // blocks ready for reuse
 static int g_nfree, g_capfree;
 static uint64_t g_free_bytes;
@@ -181,6 +183,11 @@ static Shadow *shadow_switch(Shadow *old, uint64_t used, bool recording, uint64_
         }
     } else {
         sh = calloc(1, sizeof *sh);
+        if (g_nanon == g_capanon) {
+            g_capanon = g_capanon ? g_capanon * 2 : 16;
+            g_anon = realloc(g_anon, g_capanon * sizeof *g_anon);
+        }
+        g_anon[g_nanon++] = sh;
     }
     sh->users++;
     if (old) shadow_unuse(old);
@@ -248,19 +255,24 @@ static HBlock shadow_block(Shadow *sh, int i, uint64_t want) {
     return b;
 }
 
+static void shadow_free(Shadow *sh) {  // (lock held) a shadow and its records, at once
+    for (int k = 0; k < sh->nblocks; k++) free(sh->blocks[k].mem);
+    free(sh->blocks);
+    free(sh);
+}
+
 RT_ON_RESET(cmdbuf_shadow_reset) {  // (reboot: every list is dead; command buffers were guest objects)
     kmutex_lock(&g_shadow_lock);
     while (g_command_buffers) {
         NvnCmdBuf *cb = g_command_buffers;
         g_command_buffers = cb->registry_next;
+        if (cb->shadow) shadow_unuse(cb->shadow);  // (frees the dead shadows it still held)
         free(cb);
     }
-    for (int i = 0; i < g_nlive; i++) {
-        for (int k = 0; k < g_live[i]->nblocks; k++) free(g_live[i]->blocks[k].mem);
-        free(g_live[i]->blocks);
-        free(g_live[i]);
-    }
+    for (int i = 0; i < g_nlive; i++) shadow_free(g_live[i]);
     g_nlive = 0;
+    for (int i = 0; i < g_nanon; i++) shadow_free(g_anon[i]);
+    g_nanon = 0;
     for (int i = 0; i < g_ngrave; i++) free(g_grave[i].mem);
     g_ngrave = 0;
     kmutex_unlock(&g_shadow_lock);
