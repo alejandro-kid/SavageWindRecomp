@@ -9,7 +9,8 @@ Searched recursively under `<results_dir>`:
 
 - `*_frames.csv`: per-frame traces (header from `runtime/control_prof.c`). The first row is dropped; a series with fewer
   than 10 rows after that is skipped (noted in `report.md` only when there are other anomalies).
-- Logs: `log.txt`, `log.txt.gz`, `game.log`, `run.log` (UTF-8, undecodable bytes replaced).
+- Logs: `log.txt`, `log.txt.gz`, `game.log`, `run.log`, `test_run.log` (UTF-8, undecodable bytes replaced).
+- `stacks.txt`: thread stacks from a hung run; copied into the package when present.
 
 ## Usage
 
@@ -33,6 +34,7 @@ The first rule that matches a log line wins:
 | --- | --- |
 | `memory` | `FATAL: the GPU ran out of memory` |
 | `graphics` | `Vulkan device lost`, `[vk] device fault:`, `Validation Error`, `VUID-`, `[shader]` with `compile failed` or `translate failed`, `[shader] inputs read outside`, `[precompile]` with `N failed` and N > 0 |
+| `hang` | `[hang-watch]`, `[test_run] hung` |
 | `crash` | `*** signal `, any other `FATAL: ` |
 | `performance` | (not from a log) the hitches |
 
@@ -53,5 +55,8 @@ Only these files:
   relative file (route as `route <N>`), line number, category and the line.
 - `log_excerpt.txt`: only the matching error lines, with file and line number.
 - `settings.ini`: a copy of the first `settings.ini` or `savagewind.ini` found, if any.
+- `stacks.txt`: a copy of the first `stacks.txt` found, if any.
+
+Every file in the package has the home folder written as `~` and the user name as `<user>`.
 
 It never copies saves, screenshots, whole traces or game files.
