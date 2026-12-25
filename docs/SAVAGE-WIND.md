@@ -1598,7 +1598,9 @@ Pendiente:
      (`tools/test_translate.sh` contra el commit anterior: 0 diferencias en 20.000 programas).
    - Herramientas de diagnóstico:
      - `SAVAGEWIND_THREAD_DUMP_AT=<s>,<s>`: estado, núcleo y cadena de llamadas de cada hilo; para los que
-       esperan un mutex, también su palabra (el handle del dueño).
+       esperan un mutex, también su palabra (el handle del dueño). En Linux el volcado incluye también la pila
+       nativa de cada hilo del juego y la de los demás hilos del proceso (ventana, runtime y controlador gráfico),
+       con «no answer» para los que no responden.
      - Audio: `SAVAGEWIND_AUDIO_LOG=1` (cada 10 s: tiempo de render, espera del mutex del renderer, cortes del
        dispositivo, pico), `SAVAGEWIND_AUDIO_WAV=<archivo>` (graba la salida), `SAVAGEWIND_AUDIO_DFC=0` (vuelve
        al HLE de `audren:u`).

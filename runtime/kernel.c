@@ -1633,9 +1633,9 @@ static void dump_threads_locked(void) {
             (unsigned long long)t->id, t->prio, t->core, t->finished ? "finished" : t->started ? "running" : "created",
             kinds[t->wait_kind & 3], (unsigned long long)t->wait_addr, t->in_sync_wait ? " (WaitSynchronization)" : "",
             (unsigned long long)t->cpu.x[30], cs);
-        if (t->started && !t->finished) {  // where its host thread is now (Windows): the guest function it runs
+        if (t->started && !t->finished) {  // where its host thread is now (Windows, Linux): the guest function it runs
             extern int sampler_thread_where(pthread_t host, char *out, size_t n);
-            char where[512];
+            char where[1024];
             if (sampler_thread_where(t->host, where, sizeof where) > 0) LOG("[threads]   host %s\n", where);
         }
         if (t->wait_kind == WAIT_MUTEX || t->wait_kind == WAIT_CONDVAR) {  // the mutex word: its owner's handle
@@ -1659,6 +1659,8 @@ static void dump_threads_locked(void) {
         }
         LOG("\n");
     }
+    extern void sampler_other_threads(void);  // (the window's, the runtime's and the driver's threads: Linux)
+    sampler_other_threads();
     kunlock();
 }
 
