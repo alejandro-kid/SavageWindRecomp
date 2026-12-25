@@ -340,6 +340,13 @@ float test_warp_hour(bool *held) {
     return (held_tod >= 0 ? held_tod : pending_tod >= 0 ? pending_tod : *now) / 15.0f;
 }
 
+// The game's own clock (0..24), held or not, or -1 before the world exists: a held or requested hour the game
+// did not take shows as a difference from test_warp_hour.
+float test_warp_clock(void) {
+    float *now = time_of_day();
+    return now ? *now / 15.0f : -1.0f;
+}
+
 // Every presentation, before control_frame on both backends: attach a pending override to a newly loaded
 // TimeMgr. Once held, its native clock stays stopped; no per-frame display write fights its calc or lights.
 void test_warp_frame(uint64_t frame) {
