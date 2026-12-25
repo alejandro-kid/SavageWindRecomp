@@ -1,6 +1,7 @@
 // Translated NVN programs (with their cache), shader modules, descriptor layouts from the SPIR-V itself, built-in
 // shaders. GLSL -> SPIR-V is in spirv.c.
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,10 +20,11 @@
 // and the GLSL -> SPIR-V step's (vk_spirv_id). Caches built from translated shaders (cache/xlate, the pipeline cache,
 // the pipeline list) are valid for one value of this only; both ids are hashes of those sources (Makefile), so
 // builds that do not change them keep the caches. The device-dependent switches a translation also depends on
-// (maxwell_translation_variant) are not in it: cache/xlate records them per file, and the pipeline caches and list
-// hold their entries by content, so a change of the switches costs the translations of the shaders it reaches, not
-// the caches. vk_shader_version_full adds them: what the precompilation was made under (precompiled.txt), so that the
-// start screen offers it again after such a change.
+// (maxwell_translation_variant) are not in it: cache/xlate records them per file, and a translation that reads global
+// memory is also kept under an id of its variant, so going back to a variant already seen translates nothing. The
+// pipeline caches and list hold their entries by content, so a change of the switches costs the translations of the
+// shaders it reaches and not already kept for the new variant, not the caches. vk_shader_version_full adds them: what
+// the precompilation was made under (precompiled.txt), so that the start screen offers it again after such a change.
 const char *vk_shader_version(void) {
     static char v[64];
     if (!v[0]) snprintf(v, sizeof v, "%s/%s", maxwell_translator_id(), vk_spirv_id());
@@ -57,8 +59,9 @@ void vk_cache_path(char *out, size_t n, const char *name) {
 // the translator reads, the key and the translator's build (a new build of translate.c starts over).
 // The hash is also the translation's id (vk_translate_id): the pipeline list (exec.c) names shaders by it.
 // The variant (maxwell_translation_variant: the device's global memory switches) is not in the hash: a file records
-// it, and only a translation that reads global memory made under another variant is a miss (translated again, the
-// file replaced). So a switch that changes keeps every other translation, and the pipeline list stays valid.
+// it, and a translation that reads global memory is also kept under an id of its variant, so going back to a variant
+// already seen translates nothing. A switch that changes keeps every other translation, and the pipeline list stays
+// valid.
 typedef struct { char magic[4]; uint32_t info_size, msl_len, bin_size; ShaderKey key; int32_t stage; } XlateHeader;
 #define XLATE_MAGIC "SWX3"  // (SWX2: without the variant record; its folder is removed, vk_cache_cleanup)
 #define XLATE_VARIANT 64    // bytes of the variant string in a file
@@ -139,7 +142,18 @@ uint8_t *vk_cache_file_read(const char *path, size_t *n) {
     return d;
 }
 
-static ShaderInfo *xlate_parse(uint64_t h, const uint8_t *d, size_t n, const XlateHeader *want, int stage) {
+static _Atomic int xlate_var_found, xlate_var_again, xlate_var_left;
+
+// hash64(h, variant, strlen(variant)); 1 when that gives 0. The id of a translation's copy for one variant.
+static uint64_t xlate_variant_id(uint64_t h, const char *variant) {
+    uint64_t vh = hash64(h, variant, strlen(variant));
+    return vh ? vh : 1;
+}
+
+static ShaderInfo *xlate_parse(uint64_t h, const uint8_t *d, size_t n, const XlateHeader *want, int stage,
+                               char other[XLATE_VARIANT]) {
+    (void)h;
+    other[0] = 0;
     XlateHeader hd;
     uint32_t zn;
     const size_t fixed = sizeof hd + sizeof(ShaderInfo) + XLATE_VARIANT + 4;
@@ -162,9 +176,7 @@ static ShaderInfo *xlate_parse(uint64_t h, const uint8_t *d, size_t n, const Xla
     bool got = si && msl && si->stage == hd.stage;
     // (made under other global memory switches: only a shader that reads global memory translates differently)
     if (got && si->uses_gmem && strcmp(variant, maxwell_translation_variant())) {
-        static int nlog;
-        if (nlog++ < 3) LOG("[xlate] translation %016llx made under other global memory switches (%s, now %s): translated again\n",
-                            (unsigned long long)h, variant, maxwell_translation_variant());
+        snprintf(other, XLATE_VARIANT, "%s", variant);
         got = false;
     }
     uLongf len = hd.msl_len;
@@ -181,16 +193,49 @@ static ShaderInfo *xlate_parse(uint64_t h, const uint8_t *d, size_t n, const Xla
 static ShaderInfo *xlate_load(uint64_t h, const XlateHeader *want, int stage) {
     pthread_once(&xlate_pack_once, xlate_pack_init);
     size_t n;
+    char other[XLATE_VARIANT] = {0};
     uint8_t *d = cache_pack_get(xlate_pack, h, &n);
-    ShaderInfo *si = d ? xlate_parse(h, d, n, want, stage) : NULL;
+    ShaderInfo *si = d ? xlate_parse(h, d, n, want, stage, other) : NULL;
     free(d);
     if (si) return si;
     char path[512];
     xlate_path(path, sizeof path, h);
     d = vk_cache_file_read(path, &n);
-    si = d ? xlate_parse(h, d, n, want, stage) : NULL;
+    if (d) {
+        char o[XLATE_VARIANT];
+        si = xlate_parse(h, d, n, want, stage, o);
+        free(d);
+        if (si) return si;
+        if (o[0]) snprintf(other, sizeof other, "%s", o);
+    }
+    if (!other[0]) return NULL;
+    uint64_t vh = xlate_variant_id(h, maxwell_translation_variant());
+    char vpath[512], o[XLATE_VARIANT];
+    d = cache_pack_get(xlate_pack, vh, &n);
+    si = d ? xlate_parse(vh, d, n, want, stage, o) : NULL;
     free(d);
-    return si;
+    if (si) {
+        atomic_fetch_add(&xlate_var_found, 1);
+        return si;
+    }
+    xlate_path(vpath, sizeof vpath, vh);
+    d = vk_cache_file_read(vpath, &n);
+    si = d ? xlate_parse(vh, d, n, want, stage, o) : NULL;
+    free(d);
+    if (si) {
+        atomic_fetch_add(&xlate_var_found, 1);
+        return si;
+    }
+    if (want) {
+        if (atomic_fetch_add(&xlate_var_again, 1) < 3)
+            LOG("[xlate] translation %016llx made under other global memory switches (%s, now %s): translated again\n",
+                (unsigned long long)h, other, maxwell_translation_variant());
+    } else {
+        if (atomic_fetch_add(&xlate_var_left, 1) < 3)
+            LOG("[xlate] translation %016llx made under other global memory switches (%s, now %s): its pipelines are left to the draws\n",
+                (unsigned long long)h, other, maxwell_translation_variant());
+    }
+    return NULL;
 }
 
 // Into the tables (xlate_lock held): the first translation stored under h wins, so that every caller gets the
@@ -237,6 +282,21 @@ ShaderInfo *vk_translate_load_id(uint64_t id, int stage) {
     return si;
 }
 
+static void xlate_put(uint64_t id, const uint8_t *d, size_t n, const ShaderInfo *si) {
+    pthread_once(&xlate_pack_once, xlate_pack_init);
+    if (cache_pack_put(xlate_pack, id, d, n)) return;
+    char path[512], tmp[540];
+    xlate_path(path, sizeof path, id);
+    snprintf(tmp, sizeof tmp, "%s.%llx", path, (unsigned long long)(uintptr_t)si);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f && fwrite(d, 1, n, f) == n;
+    if (f && fclose(f)) ok = false;
+    // (another thread may have stored it first; a file of another variant is replaced. Not vk_replace_file: that
+    //  one waits for the disk each time, which held up the whole program while setup stored 22000 of these, the
+    //  window too, #1502. One lost to a power cut is made again)
+    if (f && (!ok || !vk_replace_file_nowait(tmp, path))) remove(tmp);
+}
+
 static void xlate_store(uint64_t h, const XlateHeader *hd, const ShaderInfo *si) {
     pthread_once(&xlate_pack_once, xlate_pack_init);
     const size_t fixed = sizeof *hd + sizeof *si + XLATE_VARIANT + 4;
@@ -251,19 +311,18 @@ static void xlate_store(uint64_t h, const XlateHeader *hd, const ShaderInfo *si)
     memcpy(d + sizeof *hd, &copy, sizeof copy);
     snprintf((char *)d + sizeof *hd + sizeof copy, XLATE_VARIANT, "%s", maxwell_translation_variant());
     memcpy(d + fixed - 4, &zn32, 4);
-    if (ok && !cache_pack_put(xlate_pack, h, d, fixed + zn)) {
-        char path[512], tmp[540];
-        xlate_path(path, sizeof path, h);
-        snprintf(tmp, sizeof tmp, "%s.%llx", path, (unsigned long long)(uintptr_t)si);
-        FILE *f = fopen(tmp, "wb");
-        ok = f && fwrite(d, 1, fixed + zn, f) == fixed + zn;
-        if (f && fclose(f)) ok = false;
-        // (another thread may have stored it first; a file of another variant is replaced. Not vk_replace_file: that
-        //  one waits for the disk each time, which held up the whole program while setup stored 22000 of these, the
-        //  window too, #1502. One lost to a power cut is made again)
-        if (f && (!ok || !vk_replace_file_nowait(tmp, path))) remove(tmp);
+    if (ok) {
+        xlate_put(h, d, fixed + zn, si);
+        if (si->uses_gmem) xlate_put(xlate_variant_id(h, maxwell_translation_variant()), d, fixed + zn, si);
     }
     free(d);
+}
+
+void vk_xlate_variant_log(void) {
+    int found = atomic_load(&xlate_var_found), again = atomic_load(&xlate_var_again), left = atomic_load(&xlate_var_left);
+    if (found + again + left > 0)
+        LOG("[xlate] translations made under other global memory switches: %d taken from this variant's copy, %d translated again, %d left to the draws\n",
+            found, again, left);
 }
 
 // A cache folder's name for an id (TRANSLATOR_ID / SPIRV_ID are 16 hex digits; built without the Makefile, a date)

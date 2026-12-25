@@ -33,6 +33,7 @@ ShaderInfo *vk_translate_peek(const uint8_t *code, size_t max_size, int stage, c
 uint64_t vk_translate_id(const ShaderInfo *si);
 ShaderInfo *vk_translate_load_id(uint64_t id, int stage);
 uint64_t vk_translate_id_for(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key);  // (the id it would get)
+void vk_xlate_variant_log(void);  // (exec.c, when the pre-warm is done) the translations of other variants met so far
 // (exec.c) the pipeline list for the pipeline seed (precompile.c): its records, one added, the fixed state's size
 size_t vk_pso_state_size(void);
 int vk_pso_records(int (*fn)(void *ctx, int kind, const uint64_t id[2], const void *state, size_t n), void *ctx);
