@@ -86,7 +86,12 @@ The settings are the given ini with the frame cap off, vsync off, frame generati
 window size of `--size`; the game runs hidden (`SAVAGEWIND_HIDDEN=1`) on port 7790. `--affinity` starts the game on
 those logical processors only (the mask is set before any thread runs). Results append to `<dir>/results.csv`, one row
 per run and route; each run's folder holds the log, the settings and the screenshot. A route whose game crashed or
-lost its camera is tried once more, in a `<run>_attempt2` folder (the failed one keeps its log).
+lost its camera is tried once more, in a `<run>_attempt2` folder (the failed one keeps its log). A save that has not
+passed an area's first-arrival event loses the camera there to the event: the run then presses A once a second until
+`look` works (`--arrival-presses`, 40 by default, 0 for none), notes the presses in the `look` column and settles as
+usual; with no camera after them, the error names that cause. The fourth route also waits 75 s after its first camera,
+for the notices a save that has not been there shows on arrival, and then sets up its view again; its runs take that
+much longer.
 
 `--potato` imitates a weak PC: one logical processor on each of 4 cores, 1280x720, a 4 GB hard cap on the game's
 working set (`--ram-mb`, Windows; pages over it go to the standby list, so it shows trimming, not a slow page file) and
