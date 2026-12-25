@@ -751,6 +751,15 @@ test-benchmark: $(B)/test_benchmark
 
 .PHONY: test-benchmark
 
+$(B)/test_time_hold: tests/test_time_hold.c runtime/services/test_warp.c
+	@mkdir -p $(B)
+	$(CC) -O1 $(OSFLAGS) -Iruntime -o $@ $< -lm
+
+test-time-hold: $(B)/test_time_hold
+	$(B)/test_time_hold
+
+.PHONY: test-time-hold
+
 $(B)/test_window_size: tests/test_window_size.c runtime/window_size.c $(RT_HDRS)
 	@mkdir -p $(B)
 	$(CC) -O1 -DSDL_STATIC_LIB $(OSFLAGS) $(DEPINC) -Iruntime -o $@ tests/test_window_size.c runtime/window_size.c -lSDL3 -lpthread -lm
