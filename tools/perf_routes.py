@@ -927,6 +927,18 @@ def table(args):
     return 0
 
 
+PATH_ARGS = ('tree', 'save', 'ini', 'out', 'exe', 'data_root', 'cache_reset')
+
+
+def absolute_paths(args):
+    """The path options made absolute: the game runs in --tree (cwd), so a relative --out or --data-root would point
+    it at another folder (no save, default settings) without an error."""
+    for name in PATH_ARGS:
+        value = getattr(args, name, None)
+        if value:
+            setattr(args, name, os.path.abspath(value))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='action', required=True)
@@ -983,6 +995,7 @@ def main(argv=None):
     if os.name == 'nt':  # (nm for the stack samples' symbols; the game's runtime DLLs)
         os.environ['PATH'] = r'C:\msys64\ucrt64\bin;' + os.environ.get('PATH', '')
     if args.action in ('run', 'boot'):
+        absolute_paths(args)
         args.ini = args.ini or os.path.join(args.tree, 'savagewind.ini')
         if args.potato:
             args.affinity = args.affinity or one_per_core(4)
