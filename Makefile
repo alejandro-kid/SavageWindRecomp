@@ -1170,7 +1170,7 @@ test-loop-shadow: $(B)/test_loop_shadow
 
 $(B)/test_thread_where: tests/test_thread_where.c runtime/sampler.c
 	@mkdir -p $(B)
-	$(CC) -O1 -g -Wall -Wno-unused-function $(OSFLAGS) -Iruntime -o $@ tests/test_thread_where.c -lpthread $(if $(filter Windows_NT,$(OS)),-lpsapi)
+	$(CC) -O1 -g -Wall -Wno-unused-function $(OSFLAGS) -Iruntime -o $@ tests/test_thread_where.c -lpthread $(if $(filter Windows_NT,$(OS)),-lpsapi) $(if $(filter linux,$(PLATFORM)),-ldl)
 test-thread-where: $(B)/test_thread_where
 	$(B)/test_thread_where
 .PHONY: test-thread-where
