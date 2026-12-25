@@ -47,7 +47,7 @@ typedef unsigned NgxResult;  // NVSDK_NGX_Result: 1 success, 0xBAD00000 | n fail
 enum { NGX_FEATURE_SUPERSAMPLING = 1, NGX_FEATURE_FRAMEGENERATION = 11 };
 enum { NGX_PERF_MAXPERF = 0, NGX_PERF_BALANCED = 1, NGX_PERF_MAXQUALITY = 2, NGX_PERF_ULTRAPERF = 3, NGX_PERF_ULTRAQUALITY = 4,
        NGX_PERF_DLAA = 5 };
-enum { NGX_DLSS_IS_HDR = 1 << 0, NGX_DLSS_MV_LOWRES = 1 << 1 };
+enum { NGX_DLSS_IS_HDR = 1 << 0, NGX_DLSS_MV_LOWRES = 1 << 1, NGX_DLSS_AUTO_EXPOSURE = 1 << 6 };
 // The application id NVIDIA's own DLSS samples use for applications without an NVIDIA-issued id
 #define NGX_APP_ID 231313132ull
 
@@ -720,6 +720,18 @@ static void p_dlss_preset(NgxParam *p) {
     for (unsigned i = 0; i < sizeof hints / sizeof *hints; i++) p_setu(p, hints[i], (unsigned)preset);
 }
 
+// The game's exposure isn't handed over (ExposureTexture): the image is taken as it is, an exposure of 1.
+// SAVAGEWIND_DLSS_AUTO_EXPOSURE=1 (testing): NGX works it out, as NVIDIA's Streamline asks for when there is none.
+static int dlss_flags(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("SAVAGEWIND_DLSS_AUTO_EXPOSURE");
+        on = e && atoi(e) != 0;
+        LOG("[dlss] exposure: %s\n", on ? "NGX's own" : "1");
+    }
+    return NGX_DLSS_IS_HDR | NGX_DLSS_MV_LOWRES | (on ? NGX_DLSS_AUTO_EXPOSURE : 0);
+}
+
 // One frame's DLSS, as the recorder thread runs it (dlss_run): the images' views made on the queue thread
 // (vk_image_view), NGX's calls in the recorder's turn.
 typedef struct {
@@ -770,7 +782,7 @@ static void dlss_run(void *arg) {
             p_setu(p, "OutWidth", ow);
             p_setu(p, "OutHeight", oh);
             p_seti(p, "PerfQualityValue", mode);
-            p_seti(p, "DLSS.Feature.Create.Flags", NGX_DLSS_IS_HDR | NGX_DLSS_MV_LOWRES);
+            p_seti(p, "DLSS.Feature.Create.Flags", dlss_flags());
             p_seti(p, "DLSS.Enable.Output.Subrects", 0);
             p_dlss_preset(p);
             NgxResult r = N.create(j->cb, NGX_FEATURE_SUPERSAMPLING, p, &g_feature);
