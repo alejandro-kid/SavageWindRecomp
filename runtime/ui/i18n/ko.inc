@@ -1293,6 +1293,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "이 메뉴를 닫으면 블러드 문이 시작됩니다.")
 T("A blood moon can only start in the open world.", "블러드 문은 오픈 월드에서만 시작할 수 있습니다.")
 T("Developer options", "개발자 옵션")
+T("Compute writes through video memory", "비디오 메모리를 통한 컴퓨트 쓰기")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "게임 메모리에 쓰는 컴퓨트 셰이더가 비디오 메모리의 사본에 작업하고, 그래픽 카드가 결과를 한 번에 다시 복사합니다. 게임 메모리가 그래픽 카드에서 멀리 떨어져 있을 때 더 빠릅니다. '플레이'를 누르면 적용됩니다.")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "콘솔의 개발자 명령과 치트(give, tp, time, bloodmoon), Savage Wind 메뉴의 Cheats 및 Teleport 탭. 게임을 -dev로 시작하는 것과 같습니다. '플레이'를 누르면 적용됩니다.")
 
 // Mods tab (runtime/ui/mods_tab.mm)

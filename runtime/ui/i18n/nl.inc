@@ -1293,6 +1293,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "De bloedmaan begint zodra je dit menu sluit.")
 T("A blood moon can only start in the open world.", "Een bloedmaan kan alleen in de open wereld beginnen.")
 T("Developer options", "Ontwikkelaarsopties")
+T("Compute writes through video memory", "Berekeningen schrijven via videogeheugen")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "Computeshaders die naar het geheugen van het spel schrijven, werken op een kopie in het videogeheugen, en de videokaart kopieert het resultaat in één keer terug. Sneller wanneer het geheugen van het spel ver van de videokaart ligt. Werkt zodra je op SPELEN drukt.")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "De ontwikkelaarscommando's en cheats van de console (give, tp, time, bloodmoon), en de tabbladen Cheats en Teleport van het Savage Wind-menu. Hetzelfde als het spel starten met -dev. Werkt zodra je op SPELEN drukt.")
 
 // Mods tab (runtime/ui/mods_tab.mm)

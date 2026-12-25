@@ -1273,6 +1273,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "Bu menüyü kapattığınızda Kanlı Ay başlayacak.")
 T("A blood moon can only start in the open world.", "Kanlı Ay yalnızca açık dünyada başlayabilir.")
 T("Developer options", "Geliştirici seçenekleri")
+T("Compute writes through video memory", "Video belleği üzerinden hesaplama yazma")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "Oyunun belleğine yazan işlem gölgelendiricileri video belleğindeki bir kopya üzerinde çalışır ve ekran kartı sonucu tek seferde geri kopyalar. Oyunun belleği ekran kartından uzaktaysa daha hızlıdır. Oyna'ya bastığınızda geçerli olur.")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "Konsolun geliştirici komutları ve hileleri (give, tp, time, bloodmoon) ile Savage Wind menüsündeki Hileler ve Işınlan sekmeleri. Oyunu -dev ile başlatmakla aynıdır. Oyna'ya bastığınızda geçerli olur.")
 T("Mods", "Modlar")
 T("%llu B", "")
