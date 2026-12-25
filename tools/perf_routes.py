@@ -1145,8 +1145,13 @@ def boot(args):
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir)
     proc, log = launch(args, run_dir, args.size[0], args.affinity, args.env + ['SAVAGEWIND_TEST_WARP=' + args.place])
-    game = Game(args.port)
-    wait_world(game, proc, args.boot)
+    game = None
+    try:
+        game = Game(args.port)
+        wait_world(game, proc, args.boot)
+    except BaseException:  # (Ctrl+C too: only a boot that worked leaves its game running)
+        stop_game(game, proc, log)
+        raise
     game.close()
     print('pid {} port {} log {}'.format(proc.pid, args.port, os.path.join(run_dir, 'log.txt')))
     return 0
