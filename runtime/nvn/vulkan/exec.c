@@ -12220,6 +12220,9 @@ int vk_fg_generate(NvnTexture *t, TexBackend *b, TexBackend **gens) {
                     cb = vk_cmd();
                 }
             }
+            bool dlss = g_fg_want == FG_DLSS;
+            static int ui_in = -1;  // (A/B, below)
+            if (ui_in < 0) ui_in = getenv("SAVAGEWIND_DLSSG_UI_IN") != NULL;
             // HDR (b is the game's float picture, device.c present_locked): FSR 3 and DLSS-G get it and the HUD-less
             // copy in PQ, A2B10G10R10, as HDR10 carries them; what they make is in PQ too, back to float below
             bool pq = b->format == VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -12227,17 +12230,17 @@ int vk_fg_generate(NvnTexture *t, TexBackend *b, TexBackend **gens) {
             TexBackend *in_c = b, *in_h = hl;
             float peak = 0, gw, uw;
             if (pq) {
-                in_c = fg_image(7, b->width, b->height, io, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
                 in_h = fg_image(8, hl->width, hl->height, io, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+                // (DLSS-G isn't given the final image: the HUD is put back after it)
+                in_c = dlss && !ui_in ? in_h : fg_image(7, b->width, b->height, io, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
                 vk_hdr_nits(&peak, &gw, &uw);
                 vk_full_barrier(cb);
-                ok = vk_hdr_pq_pass(cb, raw_view(b), raw_view(in_c), b->width, b->height, false) &&
+                ok = (in_c == in_h || vk_hdr_pq_pass(cb, raw_view(b), raw_view(in_c), b->width, b->height, false)) &&
                      vk_hdr_pq_pass(cb, raw_view(hl), raw_view(in_h), hl->width, hl->height, false);
                 vk_full_barrier(cb);
                 static int told;
                 if (!told++) LOG("[fg] frame generation in PQ (A2B10G10R10), its frames back to the float picture\n");
             }
-            bool dlss = g_fg_want == FG_DLSS;
             int n = dlss ? frame_gen_mult(FG_DLSS) - 1 : 1;
             TexBackend *outs[3];
             for (int k = 0; k < n; k++)
@@ -12301,11 +12304,8 @@ int vk_fg_generate(NvnTexture *t, TexBackend *b, TexBackend **gens) {
                 // (A/B) SAVAGEWIND_DLSSG_UI_IN=1: NGX gets the final image and the opacity instead;
                 // SAVAGEWIND_DLSSG_NO_UI_ALPHA=1, with it: no opacity either
                 TexBackend *ua = NULL;
-                static int ui_in = -1, no_ua;
-                if (ui_in < 0) {
-                    ui_in = getenv("SAVAGEWIND_DLSSG_UI_IN") != NULL;
-                    no_ua = getenv("SAVAGEWIND_DLSSG_NO_UI_ALPHA") != NULL;
-                }
+                static int no_ua = -1;
+                if (no_ua < 0) no_ua = getenv("SAVAGEWIND_DLSSG_NO_UI_ALPHA") != NULL;
                 if (!ui_in || !no_ua) {
                     ul = fg_image(13, b->width, b->height, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
                     VkImageView lv[3] = {raw_view(b), raw_view(hl), raw_view(ob)};
