@@ -1055,6 +1055,7 @@ static void deferred_handed_over(uint64_t seq) {
 
 void renderer_wait_seq(uint64_t seq) {
     if (!seq) return;
+    vk_exit_park();
     pthread_mutex_lock(&seq_lock);
     uint64_t s = submit_seq;
     if (seq > s) seq = s;  // not submitted yet (other thread): everything submitted so far

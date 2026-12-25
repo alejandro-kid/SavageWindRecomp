@@ -2720,6 +2720,12 @@ static void external_limiter(void) {
 // (exit) set before teardown: no present reaches the driver after it (the surface is gone; a present hook would fault)
 static _Atomic bool g_closing;
 
+// (exit) the game's threads still run while exit() tears the Vulkan layers down: one about to ask the GPU stops here,
+// until the process ends
+void vk_exit_park(void) {
+    while (atomic_load_explicit(&g_closing, memory_order_acquire)) SDL_Delay(100);
+}
+
 // vkQueuePresentKHR, timed and given a present id for the waiter when SAVAGEWIND_LOG_PRESENT asks. rid: NVIDIA Reflex's
 // id of the game's frame presented (reflex.c; 0: none, as frame generation's frames). Present ids: Reflex's, and with
 // the present timing one for every present, for the waiter; one increasing sequence (each must be above the last the
