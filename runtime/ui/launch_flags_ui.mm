@@ -30,6 +30,7 @@ char g_row_value[LF_MAX_FLAGS][LF_VALUE_MAX];
 bool g_row_active[LF_MAX_FLAGS];
 
 const ImVec4 kGold = ImGui::ColorConvertU32ToFloat4(UI_ACCENT_LIGHT), kWarn(1, 0.6f, 0.35f, 1), kBad(1, 0.5f, 0.4f, 1);
+const char *const kGsnapOpt = "gsnap_cs_w", *const kGsnapValue = "7";  // runtime/benchopt.h; the value measured in #1745
 
 void say(const char *text, bool error) {
     snprintf(g_msg, sizeof g_msg, "%s", text);
@@ -71,6 +72,10 @@ void load_once(void) {
 const char *const k_dev_options_desc =
     "The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the "
     "Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.";
+static const char *const k_gsnap_desc =
+    "Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the "
+    "result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press "
+    "Play.";
 
 bool launch_flags_dev(void) {
     load_once();
@@ -102,6 +107,21 @@ void launch_flags_ui(float sc) {
     if (ImGui::Checkbox(tr("Developer options"), &dev)) launch_flags_set_dev(dev);
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr(k_dev_options_desc));  // (shown, not a tooltip: a controller can't hover)
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    bool gsnap = lf_opt_on(&g_list, kGsnapOpt);
+    if (ImGui::Checkbox(tr("Compute writes through video memory"), &gsnap)) {
+        LfError e = lf_opt_on_set(&g_list, kGsnapOpt, gsnap ? kGsnapValue : NULL);
+        if (e != LF_OK) {
+            say(tr(lf_error_text(e)), true);
+        } else {
+            memset(g_row_active, 0, sizeof g_row_active);
+            g_msg[0] = 0;
+            save();
+        }
+    }
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", tr(k_gsnap_desc));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
 

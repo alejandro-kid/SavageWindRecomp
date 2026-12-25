@@ -1293,6 +1293,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "พระจันทร์สีเลือดจะเริ่มเมื่อคุณปิดเมนูนี้")
 T("A blood moon can only start in the open world.", "พระจันทร์สีเลือดเริ่มได้เฉพาะในโลกเปิด")
 T("Developer options", "ตัวเลือกนักพัฒนา")
+T("Compute writes through video memory", "การคำนวณเขียนผ่านหน่วยความจำวิดีโอ")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "เชดเดอร์คำนวณที่เขียนลงหน่วยความจำของเกมจะทำงานกับสำเนาในหน่วยความจำวิดีโอ แล้วการ์ดจอจะคัดลอกผลลัพธ์กลับมาทั้งหมดในครั้งเดียว เร็วขึ้นเมื่อหน่วยความจำของเกมอยู่ไกลจากการ์ดจอ มีผลเมื่อกดเล่น")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "คำสั่งนักพัฒนาและสูตรโกงของคอนโซล (give, tp, time, bloodmoon) และแท็บ Cheats กับ Teleport ในเมนู Savage Wind เหมือนเริ่มเกมด้วย -dev มีผลเมื่อกดเล่น")
 
 // Mods tab (runtime/ui/mods_tab.mm)

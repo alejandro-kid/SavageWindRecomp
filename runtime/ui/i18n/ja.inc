@@ -1293,6 +1293,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "このメニューを閉じると赤い月が始まります。")
 T("A blood moon can only start in the open world.", "赤い月はフィールドでのみ始められます。")
 T("Developer options", "開発者オプション")
+T("Compute writes through video memory", "計算の書き込みをビデオメモリ経由で行う")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "ゲームのメモリに書き込む計算シェーダーをビデオメモリ上のコピーで実行し、グラフィックスカードが結果をまとめて書き戻します。ゲームのメモリとグラフィックスカードの距離が遠い場合に速くなります。「プレイ」を押したときに有効になります。")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "コンソールの開発者コマンドとチート（give、tp、time、bloodmoon）、Savage Wind メニューの Cheats と Teleport タブ。ゲームを -dev 付きで起動するのと同じです。「プレイ」を押したときに有効になります。")
 
 // Mods tab (runtime/ui/mods_tab.mm)
