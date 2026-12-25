@@ -11757,13 +11757,13 @@ static void fg_copy_hudless(void) {
     fg.hud_clear = fg.hud_on = false;
     TexBackend *s = fg.out_rt ? vk_tex(fg.out_rt, true) : NULL;
     if (!s || !s->image || s->aspect != VK_IMAGE_ASPECT_COLOR_BIT || s->layers != 1 || s->samples != 1) return;
+    vk_end_pass();  // (before fg_image: a new image's first layout change can't be in a pass)
     // (as the presented image has it: BOTW draws the HUD into a linear 10-bit image, then draws that into the 8-bit sRGB
     // one it presents, read here through a UNORM view. A draw too: a blit's sRGB encoding may round another way (on a
     // Radeon RX 9070 a quarter of the pixels came out 1 lower), and generation takes what differs for the HUD.
     // Found by valentderah's totk-pc-recomp, MIT)
     TexBackend *d = fg_image(0, s->width, s->height, srgb_of(fg.present_format ? fg.present_format : VK_FORMAT_R8G8B8A8_UNORM),
                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-    vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     VkImageView sv = post_view(s);
     static const float none[4];
@@ -12527,7 +12527,8 @@ static TexBackend *dlss_scene(VkCommandBuffer cb, TexBackend *color, uint32_t ow
         gp_mark(cb, "DLSS: reactive mask");
         post_pass(cb, "fsr3_reactive.frag", ri, 1, bias, rpc, false);
     }
-    TexBackend *o = post_image_ex(34, ow, oh, of, VK_IMAGE_USAGE_STORAGE_BIT);  // (NGX writes it as a storage image)
+    // (NGX writes it as a storage image, and clears it)
+    TexBackend *o = post_image_ex(34, ow, oh, of, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     vk_full_barrier(cb);
     gp_mark(cb, "DLSS: %ux%u -> %ux%u", color->width, color->height, ow, oh);
     uint32_t w = color->width, h = color->height;
