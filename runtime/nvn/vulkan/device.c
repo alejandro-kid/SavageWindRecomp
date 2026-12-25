@@ -4019,13 +4019,22 @@ static void present_progress(float done) {
     vk_frame_end(save ? "build/pso_wait.png" : NULL);
 }
 
+static _Atomic uint32_t pso_wait_beats;  // one more each time pso_wait sees the pre-warm advance (its done grows)
+
 static uint64_t pso_wait(void) {  // ns waited
     if (!vk_pso_wait_needed()) return 0;
     uint64_t t0 = SDL_GetTicksNS();
-    float done = 0;
+    float done = 0, max_done = 0;
     int bars = 0;
-    while (!vk_pso_wait(100, &done))
+    while (true) {
+        bool ready = vk_pso_wait(100, &done);
+        if (done > max_done) {
+            max_done = done;
+            atomic_fetch_add(&pso_wait_beats, 1);
+        }
+        if (ready) break;
         if (SDL_GetTicksNS() - t0 > 300000000ull) { present_progress(done); bars++; }
+    }
     uint64_t dt = SDL_GetTicksNS() - t0;
     LOG("[pso] frame %llu waited %.0f ms for the pipeline pre-warm (%d frames with the bar)\n", (unsigned long long)total_frames + 1,
         dt / 1e6, bars);
@@ -5184,17 +5193,24 @@ extern void kernel_dump_threads_try(void);  // runtime/kernel.c
 // No frame for HANG_WATCH_MS while the window still runs (#952: the picture stopped selling to a merchant, the
 // window still took focus and the mouse): what each of the game's threads waits for goes to the log, once
 // per stop, so a player's log shows where it hung. SAVAGEWIND_HANG_WATCH=<seconds>, 0 off.
+// Counts the time its own turns saw (at most 250 ms each), not the clock, and the pre-warm's advance clears it.
 static void hang_watch(void) {
 #ifdef __linux__
     atomic_fetch_add(&window_beats, 1);
 #endif
     int watch_s = hang_watch_s();
-    static uint64_t seen = ~0ull, since;
+    static uint64_t seen = ~0ull, prev_now, elapsed;
+    static uint32_t prev_beats;
     static bool dumped;
     uint64_t now = SDL_GetTicks();
+    uint64_t d = now - prev_now;
+    elapsed += d < 250 ? d : 250;
+    prev_now = now;
     bool shown = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
-    if (total_frames != seen || !shown) seen = total_frames, since = now, dumped = false;
-    else if (watch_s > 0 && !dumped && total_frames > 300 && now - since >= (uint64_t)watch_s * 1000) {
+    if (total_frames != seen || !shown) seen = total_frames, elapsed = 0, dumped = false;
+    uint32_t beats = atomic_load(&pso_wait_beats);
+    if (beats != prev_beats) prev_beats = beats, elapsed = 0;
+    if (watch_s > 0 && !dumped && total_frames > 300 && elapsed >= (uint64_t)watch_s * 1000) {
         dumped = true;
         LOG("[hang-watch] no frame for %d s (frame %llu): the game's threads\n", watch_s, (unsigned long long)total_frames);
         kernel_dump_threads_try();
