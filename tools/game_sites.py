@@ -324,6 +324,9 @@ SITES = [
     # the wait for the ground (tools/patches.py _tp_gate): is the map around Link not loaded yet? (the world pauses for it)
     Site('tp_gate', 'code', 'd10283ff fd002be8 f90037f9 a905fbfd a9075ff8 a90857f6 a9094ff4 910163fd '
          '90000016/9f00001f', 0),
+    # the map loader's centre (runtime/control_tp.c): an area can pin it to a point (+0x288 > 0, the point at +0x27c)
+    # and lets it go when Link walks out; a far teleport does not walk out
+    Site('load_center', 'ref', '90000008/9f00001f 91000108/ffc003ff f9400113 b4000013/ff00001f 52b86908 2d7b87a0 1e270103 2f00e408', 1),
     Site('pause_state', 'ref', '90000013/9f00001f b9400268/ffc003ff 35000008/ff00001f 90000008/9f00001f '
          'b9400108/ffc003ff 35000008/ff00001f b9400268/ffc003ff 34000008/ff00001f', 1),
     Site('event_mgr', 'ref', '9000000d/9f00001f 910001ad/ffc003ff f94001a0 aa1703e1 94000000/fc000000 aa1703e0 '
@@ -1014,6 +1017,7 @@ OPTIONAL_GROUPS = [
     ('armor_resist_heat', 'armor_resist_cold', 'armor_resist_fire', 'armor_resist_ice', 'armor_resist_shock',
      'armor_resist_lightning', 'armor_fire_set', 'armor_effects_update'),  # (Cheats > Protection: all or none)
     ('tp_gate',),  # (a far teleport of the control endpoint: without it a long jump freezes the world)
+    ('load_center',),  # (a far teleport of the control endpoint: without it a jump out of an area that pins the map loader's centre times out)
     ('title_version_text_a', 'title_version_text_b'),  # (the title's version line in full: without them it stops at 15 letters)
     ('item_tick', 'pouch_item_get', 'pouch_mgr'),
     ('pouch_item_get_one',),  # (Cheats > Item pickup multiplier for caught things: without it they come one at a time)
@@ -1259,6 +1263,7 @@ KNOWN = {
         'persp_own_end': 0x70010bb478,
         'pause_state': 0x7001e1611c,
         'tp_gate': 0x70010b7a40,
+        'load_center': 0x7001e954e8,
         'event_mgr': 0x7001e3a638,
         'controller_step': 0x7001dad0e0,
         'player_info': 0x7001e13ed0,

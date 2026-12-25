@@ -41,6 +41,7 @@
     X(frame_loop_interval_ret) /* the frame loop's return address from setting the present interval */                \
     X(title_version_format)    /* "Ver.%s": the title screen's version line */                                         \
     X(player_info)             /* uking::act::PlayerInfo * (test tools) */                                              \
+    X(load_center)             /* the map loader's centre object *: +0x27c vec3 a pinned centre, +0x288 s32 > 0 pinned */ \
     X(actor_create)            /* the actor creation request (runtime/items.c: reward chests) */                          \
     X(actor_creator)           /* where the actor creator's address is */                                               \
     X(actor_create_heap)       /* where the object is whose +0x28 is the heap actors are made on */                      \
