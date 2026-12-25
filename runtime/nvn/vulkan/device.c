@@ -783,6 +783,7 @@ static void add_features(VkBaseOutStructure *ours, VkBaseOutStructure *theirs, c
 
 #ifdef __linux__
 static void vk_exit_first(void);  // (exit_save_locked's comment)
+static void window_watch_off(void);  // (hang_thread's window watchdog)
 #endif
 
 static void create_device(void) {
@@ -4018,13 +4019,22 @@ static void present_progress(float done) {
     vk_frame_end(save ? "build/pso_wait.png" : NULL);
 }
 
+static _Atomic uint32_t pso_wait_beats;  // one more each time pso_wait sees the pre-warm advance (its done grows)
+
 static uint64_t pso_wait(void) {  // ns waited
     if (!vk_pso_wait_needed()) return 0;
     uint64_t t0 = SDL_GetTicksNS();
-    float done = 0;
+    float done = 0, max_done = 0;
     int bars = 0;
-    while (!vk_pso_wait(100, &done))
+    while (true) {
+        bool ready = vk_pso_wait(100, &done);
+        if (done > max_done) {
+            max_done = done;
+            atomic_fetch_add(&pso_wait_beats, 1);
+        }
+        if (ready) break;
         if (SDL_GetTicksNS() - t0 > 300000000ull) { present_progress(done); bars++; }
+    }
     uint64_t dt = SDL_GetTicksNS() - t0;
     LOG("[pso] frame %llu waited %.0f ms for the pipeline pre-warm (%d frames with the bar)\n", (unsigned long long)total_frames + 1,
         dt / 1e6, bars);
@@ -4883,6 +4893,9 @@ static void exit_save_locked(void) {
 }
 
 void vk_exit_quiet(void) {
+#ifdef __linux__
+    window_watch_off();  // (the window is no longer watched: quitting)
+#endif
     vk_close_gate();
     if (!g_vk.dev) return;
     gpu_lock();
@@ -5163,32 +5176,132 @@ static void ui_event(const SDL_Event *e) {
     input_handle_event(e);
 }
 
+// SAVAGEWIND_HANG_WATCH=<seconds>, 0 off (read once).
+static int hang_watch_s(void) {
+    static int watch_s = -1;
+    if (watch_s < 0) watch_s = getenv("SAVAGEWIND_HANG_WATCH") ? atoi(getenv("SAVAGEWIND_HANG_WATCH")) : 10;
+    return watch_s;
+}
+
+#ifdef __linux__
+static _Atomic uint32_t window_beats;  // one more per turn of ui_run's loop
+static _Atomic bool window_watched;    // true in ui_run's loop; false once it returns or the game is quitting
+#endif
+
+extern void kernel_dump_threads_try(void);  // runtime/kernel.c
+
 // No frame for HANG_WATCH_MS while the window still runs (#952: the picture stopped selling to a merchant, the
 // window still took focus and the mouse): what each of the game's threads waits for goes to the log, once
 // per stop, so a player's log shows where it hung. SAVAGEWIND_HANG_WATCH=<seconds>, 0 off.
+// Counts the time its own turns saw (at most 250 ms each), not the clock, and the pre-warm's advance clears it.
 static void hang_watch(void) {
-    static int watch_s = -1;
-    static uint64_t seen = ~0ull, since;
+#ifdef __linux__
+    atomic_fetch_add(&window_beats, 1);
+#endif
+    int watch_s = hang_watch_s();
+    static uint64_t seen = ~0ull, prev_now, elapsed;
+    static uint32_t prev_beats;
     static bool dumped;
-    if (watch_s < 0) watch_s = getenv("SAVAGEWIND_HANG_WATCH") ? atoi(getenv("SAVAGEWIND_HANG_WATCH")) : 10;
     uint64_t now = SDL_GetTicks();
+    uint64_t d = now - prev_now;
+    elapsed += d < 250 ? d : 250;
+    prev_now = now;
     bool shown = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
-    if (total_frames != seen || !shown) seen = total_frames, since = now, dumped = false;
-    else if (watch_s > 0 && !dumped && total_frames > 300 && now - since >= (uint64_t)watch_s * 1000) {
+    if (total_frames != seen || !shown) seen = total_frames, elapsed = 0, dumped = false;
+    uint32_t beats = atomic_load(&pso_wait_beats);
+    if (beats != prev_beats) prev_beats = beats, elapsed = 0;
+    if (watch_s > 0 && !dumped && total_frames > 300 && elapsed >= (uint64_t)watch_s * 1000) {
         dumped = true;
         LOG("[hang-watch] no frame for %d s (frame %llu): the game's threads\n", watch_s, (unsigned long long)total_frames);
-        extern void kernel_dump_threads_try(void);  // runtime/kernel.c
         kernel_dump_threads_try();
     }
 }
+
+#ifdef __linux__
+static void window_watch_off(void) { atomic_store(&window_watched, false); }
+
+// SIGQUIT: the handler only stores the sender's pid and a flag; hang_thread logs the threads' dump.
+static volatile sig_atomic_t hang_sigquit, hang_sigquit_pid;
+static void hang_sigquit_handler(int sig, siginfo_t *si, void *ctx) {
+    (void)sig, (void)ctx;
+    hang_sigquit_pid = si ? si->si_pid : 0;
+    hang_sigquit = 1;
+}
+static void hang_sigquit_install(void) {
+    struct sigaction old;
+    if (sigaction(SIGQUIT, NULL, &old) != 0 || old.sa_handler != SIG_DFL) return;
+    struct sigaction sa = {0};
+    sa.sa_sigaction = hang_sigquit_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGQUIT, &sa, NULL);
+}
+
+// Every 250 ms: a window loop that has stopped turning its window_beats is a window that does not answer.
+// Turns are counted, not time: a stopped process (SIGSTOP, debugger, sleep) is no hang.
+static void *hang_thread(void *arg) {
+    (void)arg;
+    uint32_t prev = atomic_load(&window_beats);
+    int still = 0;
+    bool warned = false;
+    for (;;) {
+        SDL_Delay(250);
+        if (hang_sigquit) {
+            int pid = (int)hang_sigquit_pid;
+            hang_sigquit = 0;
+            LOG("[threads] asked for with SIGQUIT by process %d\n", pid);
+            kernel_dump_threads_try();
+        }
+        int watch_s = hang_watch_s();
+        uint32_t beats = atomic_load(&window_beats);
+        if (watch_s > 0 && atomic_load(&window_watched) && total_frames > 300) {
+            if (beats != prev) {
+                prev = beats;
+                still = 0;
+                warned = false;
+            } else if (++still >= watch_s * 4 && !warned) {
+                warned = true;
+                LOG("[hang-watch] the window has not answered for %d s (frame %llu): the game's threads\n", watch_s,
+                    (unsigned long long)total_frames);
+                kernel_dump_threads_try();
+            }
+        } else {
+            prev = beats;
+            still = 0;
+            warned = false;
+        }
+    }
+    return NULL;
+}
+
+static void hang_thread_start(void) {
+    atomic_store(&window_watched, true);
+    static bool started;
+    if (started) return;
+    started = true;
+    hang_sigquit_install();
+    pthread_t th;
+    if (pthread_create(&th, NULL, hang_thread, NULL) == 0) pthread_detach(th);
+}
+#endif
+
+static void test_hang(bool window_thread);
 
 int ui_run(void) {
     ui_window_init();
     ui_window_show();  // (made hidden for a boot picture that couldn't be shown)
     input_focus_update(window);
+#ifdef __linux__
+    hang_thread_start();
+#endif
     atomic_store(&ui_ready, true);
     for (;;) {
-        if (rt_reboot_requested()) return rt_reboot_requested();  // (runtime/main.c tears the game down)
+        if (rt_reboot_requested()) {  // (runtime/main.c tears the game down)
+#ifdef __linux__
+            window_watch_off();
+#endif
+            return rt_reboot_requested();
+        }
         SDL_Event e;
         int poll_ms = OPT_VAL(WINDOW_POLL);
         if (poll_ms > 0) {
@@ -5202,6 +5315,7 @@ int ui_run(void) {
             extern void input_mouse_update(SDL_Window *w);  // runtime/hle/input.c: hold the cursor while the game has it
             input_mouse_update(window);
             hang_watch();
+            test_hang(true);
             uint64_t next = t0 + (uint64_t)poll_ms * 1000000, now = SDL_GetTicksNS();
             if (now < next) SDL_DelayNS(next - now);
             continue;
@@ -5215,30 +5329,39 @@ int ui_run(void) {
         extern void input_mouse_update(SDL_Window *w);  // runtime/hle/input.c: hold the cursor while the game has it
         input_mouse_update(window);
         hang_watch();
+        test_hang(true);
     }
 }
 
 // (game threads present while others submit; the window loop re-presents)
 void backend_present(NvnTexture *t) { backend_present_frame(t, 0); }
-// SAVAGEWIND_TEST_HANG=<frame>,<seconds> (tests): at that presented frame the presenting game thread sleeps that long,
-// once, while the window runs on: a hung game for the [hang-watch] warning and tools/linux/test_run.sh's stacks
-static void test_hang(void) {
-    static int init;
-    static long at, secs;
-    if (!init) {
-        init = 1;
-        const char *e = getenv("SAVAGEWIND_TEST_HANG");
-        if (!e || sscanf(e, "%ld,%ld", &at, &secs) != 2 || secs <= 0) at = 0;
-    }
-    if (at > 0 && total_frames >= (uint64_t)at) {
-        at = 0;
-        LOG("[test] hang: no present for %ld s\n", secs);
-        SDL_Delay((Uint32)secs * 1000);
+// SAVAGEWIND_TEST_HANG=<frame>,<seconds>[,window] (tests): at that presented frame the presenting game thread sleeps
+// that long, once, while the window runs on (or, with ",window", the window's thread sleeps: a hung window for the
+// [hang-watch] warning and tools/linux/test_run.sh's stacks)
+static pthread_once_t test_hang_once = PTHREAD_ONCE_INIT;
+static long test_hang_at, test_hang_secs;
+static bool test_hang_window;
+static void test_hang_config(void) {
+    const char *e = getenv("SAVAGEWIND_TEST_HANG");
+    char mode[16] = "";
+    if (!e) return;
+    int n = sscanf(e, "%ld,%ld,%15s", &test_hang_at, &test_hang_secs, mode);
+    if (n < 2 || test_hang_secs <= 0) test_hang_at = 0;
+    else if (n == 3 && !strcmp(mode, "window")) test_hang_window = true;
+}
+static void test_hang(bool window_thread) {
+    pthread_once(&test_hang_once, test_hang_config);
+    if (test_hang_window != window_thread) return;
+    if (test_hang_at > 0 && total_frames >= (uint64_t)test_hang_at) {
+        test_hang_at = 0;
+        if (window_thread) LOG("[test] hang: the window's thread stops for %ld s\n", test_hang_secs);
+        else LOG("[test] hang: no present for %ld s\n", test_hang_secs);
+        SDL_Delay((Uint32)test_hang_secs * 1000);
     }
 }
 // (frame: NVIDIA Reflex's id of the game's frame, reflex.c; 0: none)
 void backend_present_frame(NvnTexture *t, uint64_t frame) {
-    test_hang();
+    test_hang(false);
     gpu_lock();
     present_locked(t, frame);
     gpu_unlock();
