@@ -751,14 +751,14 @@ def slow_run(res, cap):
 
 
 def limiter(r):
-    """The busiest of main thread, render thread and GPU, as a share of the frame time (under 80%: none)."""
+    """The busiest of main thread, render thread and GPU, as a share of the frame time (under SLOW_SHARE: none)."""
     f = r['frame_ms_avg']
     if f <= 0 or r['game_ms'] < 0:
         return '?'
     parts = {'game': r['game_ms'], 'render': r['render_ms'], 'gpu': r['gpu_ms'], 'recorder': r.get('recorder_ms', -1)}
     name, ms = max(parts.items(), key=lambda kv: kv[1])
     share = ms / f
-    return '{} {:.0f}%'.format(name, share * 100) if share >= 0.8 else 'none ({} {:.0f}%)'.format(name, share * 100)
+    return '{} {:.0f}%'.format(name, share * 100) if share >= SLOW_SHARE else 'none ({} {:.0f}%)'.format(name, share * 100)
 
 
 FIELDS = ['config', 'size', 'run', 'route', 'fps_avg', 'low1_fps', 'frame_ms_avg', 'p99_ms', 'max_ms', 'over33', 'over50',
