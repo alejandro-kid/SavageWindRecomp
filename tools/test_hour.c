@@ -58,7 +58,7 @@ bool control_mem_peek(uint64_t addr, void *buf, size_t n) {
 
 bool control_mem_poke(uint64_t addr, const void *buf, size_t n) {
     bool flag = addr >= (uintptr_t)flags && n <= sizeof flags && addr - (uintptr_t)flags <= sizeof flags - n;
-    bool gate = addr == (uintptr_t)manager + 0x14e && n == 1;
+    bool gate = (addr == (uintptr_t)manager + 0x14e || addr == (uintptr_t)manager + 0x14d) && n == 1;
     bool speed = addr == (uintptr_t)manager + 0xc4 && n == 4;
     if (!flag && !gate && !speed) return false;
     pokes++;
@@ -161,7 +161,7 @@ int main(int argc, char **argv) {
         expect(18, true);
         tick(1);
         expect(18, true);
-        assert(game_time == 270 && speed() == 0 && manager[0x14e] == 1);
+        assert(game_time == 270 && speed() == 0 && manager[0x14e] == 1 && manager[0x14d] == 1);
         test_warp_hold_hour(-1);
         assert(speed() == initial_speed);
         tick(1);
