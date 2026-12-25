@@ -2693,13 +2693,13 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     bool mvec_mask = mvec_rt >= 0 && (key->mvec_rt & 0x80);  // (the reactive mask: no vector, no mv_cur / mv_prev)
     bool mvec_still = mvec_rt >= 0 && !mvec_mask && (key->mvec_rt & 0x40);  // (zero: no mv_cur / mv_prev either)
     if (mvec) {
-        if (c->out_attr_mask >> 30) fail(c, "mvec: varyings 30 / 31 in use");
+        if ((c->out_attr_mask >> 24) & 3) fail(c, "mvec: varyings 24 / 25 in use");
         c->rw_prev = true;
         glsl_rewrite(c, &pbody, c->body.buf ? c->body.buf : "");
         c->rw_prev = false;
     }
-    if (mvec_rt >= 0 && ((!mvec_mask && !mvec_still && (c->in_attr_mask >> 30)) || ((c->omap_target >> (mvec_rt * 4)) & 0xF)))
-        fail(c, "mvec: input 30 / 31 or color %d in use", mvec_rt);
+    if (mvec_rt >= 0 && ((!mvec_mask && !mvec_still && ((c->in_attr_mask >> 24) & 3)) || ((c->omap_target >> (mvec_rt * 4)) & 0xF)))
+        fail(c, "mvec: input 24 / 25 or color %d in use", mvec_rt);
     if (info->uses_gmem && (info->cbuf_mask & (1u << GMEM_BUFFER_INDEX))) fail(c, "cbuf %d clashes with gmem", GMEM_BUFFER_INDEX);
     if (info->cbuf_mask >> 18) fail(c, "cbuf index out of range");
     for (int i = 0; i < info->ntex; i++)
@@ -2924,7 +2924,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             sp(&s, "layout(push_constant, std430) uniform MvPush { uint mflag; uint pb[14]; uint pbn[14];%s };\n",
                rt_cap ? " float rc_m[16]; int rc_off; int rc_stride; int rc_inst0;" : "");
             sp(&s, "#define pcbr(n, off) ph[pb[n] + min((off) >> 4, pbn[n] - 1u)][((off) >> 2) & 3u]\n");
-            sp(&s, "layout(location = 30) out vec4 mv_cur;\nlayout(location = 31) out vec4 mv_prev;\n");
+            sp(&s, "layout(location = 24) out vec4 mv_cur;\nlayout(location = 25) out vec4 mv_prev;\n");
         }
     } else if (stage == STAGE_FRAGMENT) {
         for (int i = 0; i < 32; i++) {
@@ -2938,7 +2938,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             sp(&s, "layout(location = %d) out %s c%d;\n", rt, RT_SINT(kind) ? "ivec4" : RT_UINT(kind) ? "uvec4" : "vec4", rt);
         }
         if (c->omap_depth) info->writes_depth = true;
-        if (mvec_rt >= 0 && !mvec_mask && !mvec_still) sp(&s, "layout(location = 30) in vec4 mv_cur;\nlayout(location = 31) in vec4 mv_prev;\n");
+        if (mvec_rt >= 0 && !mvec_mask && !mvec_still) sp(&s, "layout(location = 24) in vec4 mv_cur;\nlayout(location = 25) in vec4 mv_prev;\n");
         if (mvec_rt >= 0) sp(&s, "layout(location = %d) out vec4 mv_out;\n", mvec_rt);
     } else {
         sp(&s, "layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z_id = 2) in;\n");
