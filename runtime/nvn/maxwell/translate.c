@@ -88,6 +88,8 @@ typedef struct {
     uint32_t omap_target, omap_depth;
     int tex_slot[8192];           // texture index -> Metal slot + 1
     bool tex_weak[64];            // slot type only guessed (from a size query): the next sample decides
+    bool img_atomic[64];          // image slot written by SUATOM (declared without readonly)
+    bool tex_lod[64];             // slot read by an LOD query (TMML): never a multisampled texture
     bool fail;
     bool branchy;  // program uses the pc state machine
     int ipa_mode;  // interpolation mode of the IPA being translated (-1 for plain loads)
@@ -578,6 +580,9 @@ static int tex_slot(Ctx *c, uint32_t index, int type, bool shadow, bool array) {
     if (index >= 8192) return 0;
     if (c->tex_slot[index]) {
         int s = c->tex_slot[index] - 1;
+        if (c->info->tex[s].is_image) fail(c, "texture %u used as two types", index);
+        if (c->glsl && type == TEXTYPE_2D_MS && c->tex_lod[s])
+            fail(c, "texture %u used as two types", index);  // (no LOD query on a multisampled texture)
         if (type >= 0 && c->tex_weak[s]) {
             ShaderTexture *t = &c->info->tex[s];
             t->type = (uint8_t)type;
@@ -600,6 +605,31 @@ static int tex_slot(Ctx *c, uint32_t index, int type, bool shadow, bool array) {
     t->type = (uint8_t)type;
     t->shadow = shadow;
     t->is_array = array;
+    t->is_image = false;
+    t->image_fmt = 0;
+    return s;
+}
+
+static int image_slot(Ctx *c, uint32_t index, int type, int fmt) {
+    if (index >= 8192) return 0;
+    if (c->tex_slot[index]) {
+        int s = c->tex_slot[index] - 1;
+        ShaderTexture *t = &c->info->tex[s];
+        if (!t->is_image || t->type != type || t->image_fmt != fmt)
+            fail(c, "image %u used as two types", index);
+        return s;
+    }
+    int s = c->info->ntex++;
+    if (s >= 31) { fail(c, "too many textures"); return 0; }
+    c->tex_slot[index] = s + 1;
+    c->tex_weak[s] = false;
+    ShaderTexture *t = &c->info->tex[s];
+    t->handle_offset = index * 4;
+    t->type = (uint8_t)type;
+    t->shadow = false;
+    t->is_array = false;
+    t->is_image = true;
+    t->image_fmt = (uint8_t)fmt;
     return s;
 }
 
@@ -1092,6 +1122,9 @@ static void emit_tmml(Ctx *c, uint64_t w, uint32_t pc, bool bindless) {
     if (index < 0 || index >= 8192) { fail(c, "bindless tmml (handle not from c[2])"); return; }
     bool fresh = !c->tex_slot[index];
     int slot = tex_slot(c, (uint32_t)index, -1, false, false);  // a sample decides the type; this only reads the LOD
+    c->tex_lod[slot] = true;
+    if (c->info->tex[slot].type == TEXTYPE_2D_MS)
+        fail(c, "texture %u used as two types", index);
     if (fresh) { c->info->tex[slot].type = (uint8_t)type; c->info->tex[slot].is_array = dim & 1; }
     int n = c->info->tex[slot].type == TEXTYPE_1D || c->info->tex[slot].type == TEXTYPE_1D_ARRAY ? 1
           : c->info->tex[slot].type == TEXTYPE_2D || c->info->tex[slot].type == TEXTYPE_2D_ARRAY ? 2 : 3;
@@ -1192,6 +1225,108 @@ static void emit_tex(Ctx *c, uint64_t w, uint32_t pc, bool bindless) {
     else
         sprintf(call, "t%d.sample(s%d, %s(%s)%s%s%s%s)", slot, slot, vec, coords, array ? ", " : "", layer, lod, off);
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
+}
+
+// Image type of a surface instruction's dimension (0 1D, 2 1D array, 3 2D, 4 2D array, 5 3D); -1 for the buffer forms.
+static int su_type(int dim) {
+    switch (dim) {
+    case 0: return TEXTYPE_1D;
+    case 2: return TEXTYPE_1D_ARRAY;
+    case 3: return TEXTYPE_2D;
+    case 4: return TEXTYPE_2D_ARRAY;
+    case 5: return TEXTYPE_3D;
+    default: return -1;
+    }
+}
+
+// Integer coordinate of a surface access: registers from a (RZ: all zero), the first shifted right by `shift` bits.
+static void su_coord(Ctx *c, int type, int a, int shift, char *coord, size_t cap) {
+    int ncoord = type == TEXTYPE_1D ? 1 : (type == TEXTYPE_1D_ARRAY || type == TEXTYPE_2D) ? 2 : 3;
+    char rr[3][16], x[32];
+    const char *rd[3];
+    for (int i = 0; i < ncoord; i++) rd[i] = reg(c, i == 0 ? a : (a == RZ ? RZ : a + i), rr[i]);
+    if (shift) snprintf(x, sizeof x, "(%s >> %du)", rd[0], shift);
+    else snprintf(x, sizeof x, "%s", rd[0]);
+    if (ncoord == 1) snprintf(coord, cap, "int(%s)", x);
+    else if (ncoord == 2) snprintf(coord, cap, "ivec2(%s, %s)", x, rd[1]);
+    else snprintf(coord, cap, "ivec3(%s, %s, %s)", x, rd[1], rd[2]);
+}
+
+// SULD.D: image load (fields as Ryujinx, MIT, InstSuldD).
+static void emit_suld_d(Ctx *c, uint64_t w) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8);
+    int dim = (int)bits(w, 33, 3), size = (int)bits(w, 20, 3);
+    uint32_t index = (uint32_t)bits(w, 36, 13);
+    bool ba = bits(w, 23, 1) != 0;
+    if (d == RZ) return;
+    if (dim == 1 || dim > 5) { fail(c, "suld dim %d", dim); return; }
+    if (!c->glsl) { fail(c, "suld (msl)"); return; }
+    int type = su_type(dim);
+    int slot = image_slot(c, index, type, 1 + size);
+    static const int shifts[] = {0, 0, 1, 1, 2, 3, 4, 4};  // log2 of the size in bytes
+    char coord[128];
+    su_coord(c, type, a, ba ? shifts[size] : 0, coord, sizeof coord);
+    int n = size == 5 ? 2 : size >= 6 ? 4 : 1;
+    sp(&c->body, "    { uvec4 q = uvec4(imageLoad(t%d, %s));\n", slot, coord);
+    for (int i = 0; i < n; i++) {
+        int r = d + i;
+        if (r >= RZ) break;
+        c->reg_used[r] = 1;
+        sp(&c->body, "      r%d = q[%d];\n", r, i);
+    }
+    sp(&c->body, "    }\n");
+}
+
+// SUST.P: image store (fields as Ryujinx, MIT, InstSust).
+static void emit_sust_p(Ctx *c, uint64_t w) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8);
+    int dim = (int)bits(w, 33, 3), rgba = (int)bits(w, 20, 4);
+    uint32_t index = (uint32_t)bits(w, 36, 13);
+    if (dim == 1 || dim > 5) { fail(c, "sust dim %d", dim); return; }
+    if (!c->glsl) { fail(c, "sust (msl)"); return; }
+    int type = su_type(dim);
+    int slot = image_slot(c, index, type, 0);
+    char coord[128];
+    su_coord(c, type, a, 0, coord, sizeof coord);
+    char comp[4][64];
+    int rcur = d;
+    for (int i = 0; i < 4; i++) {
+        if (rgba & (1 << i)) {
+            char rb[16];
+            snprintf(comp[i], sizeof comp[i], "uintBitsToFloat(%s)", reg(c, rcur, rb));
+            if (rcur != RZ) rcur++;
+        } else {
+            strcpy(comp[i], "0.0f");
+        }
+    }
+    sp(&c->body, "    imageStore(t%d, %s, vec4(%s, %s, %s, %s));\n", slot, coord, comp[0], comp[1], comp[2], comp[3]);
+}
+
+// SUATOM: atomic image operation (fields as Ryujinx, MIT, InstSuatom).
+static void emit_suatom(Ctx *c, uint64_t w) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), b = (int)bits(w, 20, 8);
+    bool ba = bits(w, 28, 1) != 0;
+    int op = (int)bits(w, 29, 4);
+    int dim = (int)bits(w, 33, 3), size = (int)bits(w, 51, 3);
+    uint32_t index = (uint32_t)bits(w, 36, 13);
+    if (dim == 1 || dim > 5) { fail(c, "suatom dim %d", dim); return; }
+    if (!c->glsl) { fail(c, "suatom (msl)"); return; }
+    int type = su_type(dim);
+    int slot = image_slot(c, index, type, 1 + 4);
+    c->img_atomic[slot] = true;
+    static const char *const ops[] = {"Add", "Min", "Max", "", "", "And", "Or", "Xor", "Exchange"};
+    static const uint16_t allowed[2] = {
+        (1u << 0) | (1u << 1) | (1u << 2) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8),
+        (1u << 0) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8)};
+    if (size > 1 || op > 8 || !(allowed[size] & (1u << op))) { fail(c, "suatom %d.%d", op, size); return; }
+    char coord[128], rb[16];
+    su_coord(c, type, a, ba ? 2 : 0, coord, sizeof coord);
+    sp(&c->body, "    { uint a_ = imageAtomic%s(t%d, %s, uint(%s));\n", ops[op], slot, coord, reg(c, b, rb));
+    if (d != RZ) {
+        c->reg_used[d] = 1;
+        sp(&c->body, "      r%d = a_;\n", d);
+    }
+    sp(&c->body, "    }\n");
 }
 
 // ------------------------------------------------------------------ instruction translation
@@ -2098,6 +2233,12 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         if (!c->glsl) sp(&c->body, "    threadgroup_barrier(mem_flags::mem_threadgroup);\n");
         else if (c->stage == STAGE_COMPUTE) sp(&c->body, "    barrier();\n");
         else sp(&c->body, "    /* bar */\n");  // GLSL barrier() is compute / tessellation only
+    } else if (OPM(0xeb18000000000000ull, 0xfff8000000000000ull)) {  // SULD.D
+        emit_suld_d(c, w);
+    } else if (OPM(0xeb28000000000000ull, 0xfff8000000000000ull)) {  // SUST.P
+        emit_sust_p(c, w);
+    } else if (OPM(0xea00000000000000ull, 0xff40000000000000ull)) {  // SUATOM
+        emit_suatom(c, w);
     } else {
         fail(c, "unknown instruction %016llx at %#x", (unsigned long long)w, pc);
     }
@@ -2361,6 +2502,16 @@ static const char *glsl_sampler_type(const ShaderTexture *t) {
         {"samplerCubeArray", "samplerCubeArrayShadow"}, {"sampler1DArray", "sampler1DArrayShadow"}};
     int ty = t->type <= TEXTYPE_1D_ARRAY ? t->type : TEXTYPE_2D;
     return names[ty][t->shadow ? 1 : 0];
+}
+
+static const char *glsl_image_dim(int type) {
+    switch (type) {
+    case TEXTYPE_1D: return "1D";
+    case TEXTYPE_1D_ARRAY: return "1DArray";
+    case TEXTYPE_3D: return "3D";
+    case TEXTYPE_2D_ARRAY: return "2DArray";
+    default: return "2D";
+    }
 }
 
 // A rewritten body with the state it runs in: registers, predicates, flags, local memory and the control flow's
@@ -2664,6 +2815,22 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     if (c->uses_gather) sp(&s, "layout(constant_id = %d) const float GATHER_BIAS = 0.0f;\n", GATHER_BIAS_ID);  // (glsl_gather)
     for (int i = 0; i < info->ntex; i++) {
         ShaderTexture *t = &info->tex[i];
+        if (t->is_image) {
+            // An image has no sampler type, size or levels: it is read or written at its texels.
+            if (t->image_fmt == 0) {
+                sp(&s, "layout(set = %d, binding = %d) uniform writeonly image%s t%d;\n", set, 32 + i,
+                   glsl_image_dim(t->type), i);
+            } else {
+                static const char *const fmts[][2] = {
+                    {"r8ui", "u"}, {"r8i", "i"}, {"r16ui", "u"}, {"r16i", "i"},
+                    {"r32ui", "u"}, {"rg32ui", "u"}, {"rgba32ui", "u"}, {"rgba32ui", "u"}};
+                int f = t->image_fmt - 1;
+                if (f < 0 || f > 7) f = 0;
+                sp(&s, "layout(set = %d, binding = %d, %s) uniform %s%simage%s t%d;\n", set, 32 + i,
+                   fmts[f][0], c->img_atomic[i] ? "" : "readonly ", fmts[f][1], glsl_image_dim(t->type), i);
+            }
+            continue;
+        }
         sp(&s, "layout(set = %d, binding = %d) uniform %s t%d;\n", set, 32 + i, glsl_sampler_type(t), i);
         // size of level l as (width, height, depth or layers)
         switch (t->type) {
