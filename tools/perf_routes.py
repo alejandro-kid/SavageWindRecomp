@@ -739,12 +739,19 @@ def frame_cap(env, environ=None):
     return cap if cap > 0 else 0.0
 
 
+def gpu_busy(res):
+    """Whether the GPU's measured use reaches SLOW_SHARE. With DLSS frame generation at 4x, gpu_ms can stay under
+    it (23 of 31 ms) with the GPU 90% busy."""
+    return res.get('gpu_util_pct', -1) >= SLOW_SHARE * 100
+
+
 def slow_run(res, cap):
     """True when none of res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1) reaches
     SLOW_SHARE * res['frame_ms_avg'] and, with a frame cap (cap, frame_cap() above 0), res['fps_avg'] is under
-    CAP_SHARE * cap. False when res['frame_ms_avg'] <= 0 or when res['game_ms'] < 0."""
+    CAP_SHARE * cap. False when res['frame_ms_avg'] <= 0, when res['game_ms'] < 0 or when
+    gpu_busy(res)."""
     f = res['frame_ms_avg']
-    if f <= 0 or res['game_ms'] < 0:
+    if f <= 0 or res['game_ms'] < 0 or gpu_busy(res):
         return False
     if max(res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1)) >= SLOW_SHARE * f:
         return False
@@ -759,6 +766,8 @@ def limiter(r):
     parts = {'game': r['game_ms'], 'render': r['render_ms'], 'gpu': r['gpu_ms'], 'recorder': r.get('recorder_ms', -1)}
     name, ms = max(parts.items(), key=lambda kv: kv[1])
     share = ms / f
+    if share < SLOW_SHARE and gpu_busy(r):
+        return 'gpu {:.0f}%'.format(r['gpu_util_pct'])
     return '{} {:.0f}%'.format(name, share * 100) if share >= SLOW_SHARE else 'none ({} {:.0f}%)'.format(name, share * 100)
 
 
