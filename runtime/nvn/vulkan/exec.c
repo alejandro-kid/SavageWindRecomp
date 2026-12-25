@@ -5433,7 +5433,8 @@ static VkPipeline gpl_state_lib(const PipeState *s, bool output) {
 static VkResult make_graphics(const PipeState *s, StageBuild *v, StageBuild *f, VkShaderModule vsm, VkShaderModule fsm,
                               VkPipelineLayout layout, VkPipeline *out, bool *linked) {
     *linked = false;
-    if (g_vk.gpl && v && f && !s->feedback) {
+    // (the HDR tonemap whole: its push constants aren't its vertex library's, push_ranges)
+    if (g_vk.gpl && v && f && !s->feedback && !f->si->hdr) {
         VkPipeline libs[4] = {gpl_state_lib(s, false), gpl_stage_lib(v, STAGE_VERTEX, s), gpl_stage_lib(f, STAGE_FRAGMENT, s),
                               gpl_state_lib(s, true)};
         if (libs[0] && libs[1] && libs[2] && libs[3]) {
@@ -10164,7 +10165,9 @@ have_pipe:
     if (pr->fi->hdr) {  // (live HDR tone-mapping settings: hdr.c vk_hdr_params)
         VkHdrParams hp;
         vk_hdr_params(&hp);
-        rec_CmdPushConstants(cb, pr->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof hp, &hp);
+        // (with ray tracing on, the layout's vertex range covers these bytes too: both stages must be named)
+        VkShaderStageFlags st_hdr = VK_SHADER_STAGE_FRAGMENT_BIT | (rtr_on() ? VK_SHADER_STAGE_VERTEX_BIT : 0);
+        rec_CmdPushConstants(cb, pr->layout, st_hdr, 0, sizeof hp, &hp);
     }
 
     uint64_t prof_t2_ = profd ? SDL_GetTicksNS() : 0;
