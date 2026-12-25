@@ -4,6 +4,9 @@
 // build/samples.txt; tools/profile_samples.py turns them into self / inclusive time per function, recompiled game
 // functions as f_<guest address>. A thread waiting in the kernel shows its wait; filter with the tool.
 // Each round of samples starts with "R <ns> <presented frame>", so a stretch of frames can be looked at alone.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -279,14 +282,307 @@ int sampler_thread_where(pthread_t host, char *out, size_t n) {
     }
     return d;
 }
+#elif defined(__linux__)
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+#define WHERE_SIGNAL (SIGRTMIN + 7)   // (prof_sampler.c has SIGRTMIN + 6)
+#define WHERE_WAIT_MS 100             // the longest wait for one thread's answer
+#define WHERE_DEPTH 16                // frames written, innermost first
+#define WHERE_BT 64                   // frames the handler records
+#define WHERE_ANSWERED 1024           // tids sampler_thread_where answered since the last dump
+
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "the signal handler needs lock-free int atomics");
+
+// One slot for the request in flight: req is 0 free, the positive request number pending, or -1 claimed by the handler.
+// done is set after the handler wrote its answer; dead marks a claimed request that never finished (never reused).
+static struct {
+    atomic_int req;
+    atomic_int done;
+    atomic_int dead;
+    int tid;
+    uintptr_t pc;
+    int nbt;
+    void *bt[WHERE_BT];
+} where_slot;
+
+static pthread_mutex_t where_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t where_once = PTHREAD_ONCE_INIT;
+static bool where_ready;
+static uint32_t where_request;
+static uintptr_t where_exe;
+static int where_answered[WHERE_ANSWERED], where_nanswered;
+
+extern bool dispatch_host_fn(uintptr_t pc, uint64_t *guest, uintptr_t *off);
+
+static void where_handler(int sig, siginfo_t *si, void *uc_) {
+    (void)sig;
+    if (si->si_code != SI_QUEUE || si->si_pid != getpid()) return;
+    int req = si->si_value.sival_int;
+    if (req <= 0) return;
+    int expected = req;
+    if (!atomic_compare_exchange_strong_explicit(&where_slot.req, &expected, -1,
+                                                 memory_order_acq_rel, memory_order_relaxed))
+        return;
+    int saved_errno = errno;
+    ucontext_t *uc = uc_;
+    uintptr_t pc = 0;
+#if defined(__x86_64__)
+    pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+    pc = (uintptr_t)uc->uc_mcontext.pc;
 #else
+    (void)uc;
+#endif
+    where_slot.tid = (int)syscall(SYS_gettid);
+    where_slot.pc = pc;
+    where_slot.nbt = backtrace(where_slot.bt, WHERE_BT);
+    atomic_store_explicit(&where_slot.done, 1, memory_order_release);
+    errno = saved_errno;
+}
+
+static void where_init(void) {
+    void *warmup[1];
+    (void)backtrace(warmup, 1);  // (loads the unwinder before the handler can call it)
+    Dl_info own;
+    if (dladdr((void *)where_init, &own)) where_exe = (uintptr_t)own.dli_fbase;
+    struct sigaction old, sa;
+    if (WHERE_SIGNAL > SIGRTMAX || sigaction(WHERE_SIGNAL, NULL, &old) || old.sa_handler != SIG_DFL) return;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = where_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    where_ready = sigaction(WHERE_SIGNAL, &sa, NULL) == 0;
+}
+
+static void where_frame(uintptr_t addr, char *text, size_t n) {
+    Dl_info di;
+    uint64_t guest;
+    uintptr_t off;
+    if (!dladdr((void *)addr, &di) || !di.dli_fbase) {
+        snprintf(text, n, "%llx", (unsigned long long)addr);
+        return;
+    }
+    const char *path = di.dli_fname ? di.dli_fname : "";
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (base[0] && strstr(base, "swgame") && dispatch_host_fn(addr, &guest, &off))
+        snprintf(text, n, "f_%llx+%llx", (unsigned long long)guest, (unsigned long long)off);
+    else if ((uintptr_t)di.dli_fbase == where_exe || !di.dli_sname || !di.dli_sname[0])
+        snprintf(text, n, "%s+%llx", base, (unsigned long long)(addr - (uintptr_t)di.dli_fbase));
+    else
+        snprintf(text, n, "%s!%s+%llx", base, di.dli_sname,
+                 (unsigned long long)(addr - (uintptr_t)di.dli_saddr));
+}
+
+static int where_format(uintptr_t pc, void *const *bt, int nbt, char *out, size_t n) {
+    if (n) out[0] = 0;
+    int start = -1;
+    for (int i = 0; i < nbt; i++)
+        if ((uintptr_t)bt[i] == pc) { start = i; break; }
+    int count = start < 0 ? 1 : nbt - start;
+    int wrote = 0;
+    size_t at = 0;
+    for (int k = 0; k < count && wrote < WHERE_DEPTH; k++) {
+        uintptr_t addr = start < 0 ? pc : (uintptr_t)bt[start + k];
+        if (!addr) continue;
+        char text[1024];
+        where_frame(addr, text, sizeof text);
+        const char *sep = wrote ? " < " : "";
+        size_t need = strlen(sep) + strlen(text);
+        if (!n || at + need + 1 > n) break;
+        memcpy(out + at, sep, strlen(sep));
+        at += strlen(sep);
+        memcpy(out + at, text, strlen(text) + 1);
+        at += strlen(text);
+        wrote++;
+    }
+    return wrote;
+}
+
+static long long where_now_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000000LL + (long long)t.tv_nsec / 1000;
+}
+
+static int where_await(int req, int send_error, char *out, size_t n) {
+    if (n) out[0] = 0;
+    if (send_error) {
+        int expected = req;
+        atomic_compare_exchange_strong_explicit(&where_slot.req, &expected, 0,
+                                                memory_order_acq_rel, memory_order_relaxed);
+        return 0;
+    }
+    bool answered = false;
+    for (int waits = 0; waits < 2 && !answered; waits++) {
+        long long start = where_now_us();
+        for (;;) {
+            if (atomic_load_explicit(&where_slot.done, memory_order_acquire)) { answered = true; break; }
+            if (where_now_us() - start >= WHERE_WAIT_MS * 1000LL) break;
+            struct timespec pause = {0, 100000};  // 100 us
+            nanosleep(&pause, NULL);
+        }
+        if (answered) break;
+        int expected = req;
+        if (atomic_compare_exchange_strong_explicit(&where_slot.req, &expected, 0,
+                                                    memory_order_acq_rel, memory_order_relaxed))
+            return 0;  // unclaimed: withdrawn
+    }
+    if (!answered) answered = atomic_load_explicit(&where_slot.done, memory_order_acquire) != 0;
+    if (answered) {
+        int frames = where_format(where_slot.pc, where_slot.bt, where_slot.nbt, out, n);
+        atomic_store_explicit(&where_slot.done, 0, memory_order_relaxed);
+        atomic_store_explicit(&where_slot.req, 0, memory_order_release);
+        return frames;
+    }
+    atomic_store_explicit(&where_slot.dead, 1, memory_order_release);
+    return 0;
+}
+
+// Caller holds where_lock.
+static int where_begin(int *req_out) {
+    pthread_once(&where_once, where_init);
+    if (!where_ready) return 0;
+    if (atomic_load_explicit(&where_slot.dead, memory_order_acquire)) return 0;
+    if (where_request == 0x7fffffffu) {
+        atomic_store_explicit(&where_slot.dead, 1, memory_order_release);
+        return 0;
+    }
+    int req = (int)++where_request;
+    atomic_store_explicit(&where_slot.done, 0, memory_order_relaxed);
+    atomic_store_explicit(&where_slot.req, req, memory_order_release);
+    *req_out = req;
+    return 1;
+}
+
+// Caller holds where_lock.
+static bool where_was_answered(int tid) {
+    for (int i = 0; i < where_nanswered; i++)
+        if (where_answered[i] == tid) return true;
+    return false;
+}
+
+int sampler_thread_where(pthread_t host, char *out, size_t n) {
+    if (n) out[0] = 0;
+    int frames = 0;
+    pthread_mutex_lock(&where_lock);
+    int req;
+    if (where_begin(&req)) {
+        union sigval value;
+        memset(&value, 0, sizeof value);
+        value.sival_int = req;
+        int sent = pthread_sigqueue(host, WHERE_SIGNAL, value);
+        frames = where_await(req, sent, out, n);
+        if (frames > 0 && where_nanswered < WHERE_ANSWERED)
+            where_answered[where_nanswered++] = where_slot.tid;
+    }
+    pthread_mutex_unlock(&where_lock);
+    return frames;
+}
+
+static int where_ask_tid(int tid, char *out, size_t n, int *send_error) {
+    if (n) out[0] = 0;
+    *send_error = 0;
+    int frames = 0;
+    pthread_mutex_lock(&where_lock);
+    int req;
+    if (where_begin(&req)) {
+        siginfo_t info;
+        memset(&info, 0, sizeof info);
+        info.si_code = SI_QUEUE;
+        info.si_pid = getpid();
+        info.si_uid = getuid();
+        info.si_value.sival_int = req;
+        long rc = syscall(SYS_rt_tgsigqueueinfo, getpid(), tid, WHERE_SIGNAL, &info);
+        int err = rc == 0 ? 0 : errno;
+        *send_error = err;
+        frames = where_await(req, err, out, n);
+    }
+    pthread_mutex_unlock(&where_lock);
+    return frames;
+}
+
+static bool where_thread_name(int tid, char *name, size_t n) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    ssize_t len;
+    do len = read(fd, name, n - 1); while (len < 0 && errno == EINTR);
+    close(fd);
+    if (len <= 0) return false;
+    name[len] = 0;
+    size_t l = strlen(name);
+    while (l && (name[l - 1] == '\n' || name[l - 1] == '\r')) name[--l] = 0;
+    return true;
+}
+
+void sampler_other_threads(void) {
+    long long start = where_now_us();
+    int total = 0, no_answer = 0;
+    DIR *dir = opendir("/proc/self/task");
+    if (dir) {
+        struct dirent *de;
+        while ((de = readdir(dir))) {
+            const char *p = de->d_name;
+            if (*p < '0' || *p > '9') continue;
+            char *end;
+            long tid_l = strtol(p, &end, 10);
+            if (*end || tid_l <= 0 || tid_l > INT_MAX) continue;
+            int tid = (int)tid_l;
+            pthread_mutex_lock(&where_lock);
+            bool answered = where_was_answered(tid);
+            pthread_mutex_unlock(&where_lock);
+            if (answered) continue;
+            char name[64];
+            if (!where_thread_name(tid, name, sizeof name)) continue;  // gone
+            char out[1024];
+            int send_error = 0;
+            int frames = where_ask_tid(tid, out, sizeof out, &send_error);
+            if (send_error == ESRCH) continue;  // gone between the name and the signal
+            total++;
+            if (frames > 0) {
+                LOG("[threads] other %d %s: %s\n", tid, name, out);
+            } else {
+                no_answer++;
+                LOG("[threads] other %d %s: no answer\n", tid, name);
+            }
+        }
+        closedir(dir);
+    }
+    long long ms = (where_now_us() - start) / 1000;
+    LOG("[threads] others: %d threads, %d without an answer, %lld ms\n", total, no_answer, ms);
+    pthread_mutex_lock(&where_lock);
+    where_nanswered = 0;
+    pthread_mutex_unlock(&where_lock);
+}
+#else
+int sampler_thread_where(pthread_t host, char *out, size_t n) {
+    (void)host;
+    if (n) out[0] = 0;
+    return 0;
+}
+#endif
+
+#ifndef _WIN32
 const char *sampler_status(void) { return "unsupported: Windows only"; }
 const char *sampler_request(double seconds, unsigned interval_us) {
     (void)seconds; (void)interval_us;
     return "runtime sampling needs Windows; run the Windows build and use sample start <seconds> [interval_us]";
 }
-int sampler_thread_where(pthread_t host, char *out, size_t n) {
-    (void)host; (void)out; (void)n;
-    return 0;
-}
+#endif
+
+#ifndef __linux__
+void sampler_other_threads(void) {}
 #endif
