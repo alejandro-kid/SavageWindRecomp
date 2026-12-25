@@ -9572,7 +9572,7 @@ static void draw_(CmdRec *r, bool indexed) {
         // Its motion program: the vertex shader also run on the previous frame's inputs when the draw moved, which
         // mvec.c's thread tells the recorder (the push constants' mflag, rec_CmdPushConstantsMvec); a draw that stood
         // still or got no match writes zero, the camera's motion (mvec_fill), over what a draw behind it wrote.
-        // Until that program is built, or when it can't be (its varyings 30 / 31 taken): the still variant, zero.
+        // Until that program is built, or when it can't be (its varyings 24 / 25 taken): the still variant, zero.
         if (!fullscreen) {
             Prog *mp = pr->mv[0][ps.mvec];
             if (mp) {
