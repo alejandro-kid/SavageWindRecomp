@@ -45,6 +45,7 @@ bool ui_layout_mirror_rotate(void) { return false; }
 void motion_keyboard(int p, int r, int y, bool c) { (void)p; (void)r; (void)y; (void)c; }
 bool motion_has_sensors(void) { return false; }
 bool pc_gyro_keyboard_active(void) { return false; }
+void nvn_input_read(void) {}
 uint64_t g_watch_lo, g_watch_hi;
 static bool captured, title, paused;
 

@@ -235,7 +235,7 @@ static void qop_run(const QOp *o) {
     static uint64_t submit_frame;  // (the frame whose command lists the queue runs)
     switch (o->op) {
     case QOP_EXEC:
-        // (a list another thread queued during the render thread's sleep still has the frame before: not a new one)
+        // (a list another thread queued before frame_next still has the frame before: not a new one)
         if (o->frame > submit_frame || (!o->frame && submit_frame)) {
             submit_frame = o->frame;
             backend_frame_submit(o->frame);  // (0: Reflex turned off, its submissions carry no id again)
@@ -1473,6 +1473,8 @@ NVN(nvnQueueAcquireTexture) {
 // SAVAGEWIND_FRAMEPACE=0 (the game's own pacing): interval x 1/60 s after the last one, and never sooner than
 // SAVAGEWIND_FPS_CAP allows (default 60; 0 = no cap).
 uint64_t g_pace_sleep_ns;  // (VK_PROF hitch lines) time present_pace slept
+static _Atomic bool g_lat_held;  // Reflex's sleep held a frame's start since the last present (nvn_sim_start)
+
 // NVIDIA Reflex on (vulkan/reflex.c backend_frame_paced): the driver's sleep held this frame's start to the same period
 // (its minimum interval), so the present goes out at once instead of waiting here after the frame was made, which is
 // the delay Reflex takes away. The grid stays for the game's clock while the presents keep within a period of it.
@@ -1490,7 +1492,10 @@ static void present_pace(int interval) {
         if (!period) return;
     }
     uint64_t target = last + period, now = plat_now_ns();
-    bool reflex = framepace_on() && backend_frame_paced();
+    // (no start held since the last present, as in the loop's first ones: the grid holds this one. Not by its id: a
+    // start that came late leaves the present without one, and a wait here would make the next one late too)
+    bool reflex = framepace_on() && backend_frame_paced() &&
+                  atomic_exchange_explicit(&g_lat_held, false, memory_order_relaxed);
     if (last && now < target && !reflex) kernel_sleep_until_ns(target);
     uint64_t t1 = plat_now_ns();
     g_pace_sleep_ns += t1 - now;
@@ -1501,14 +1506,35 @@ static void present_pace(int interval) {
     framepace_presented(last, last == target);
 }
 
-// NVIDIA Reflex (vulkan/reflex.c): the frame's simulation ends at its present; the next one starts once it is queued,
-// after the driver's sleep (the core let go meanwhile)
+static _Atomic uint64_t g_lat_sim;  // the frame the game's main thread is making (nvn_sim_start)
+static _Atomic bool g_lat_read;     // the game has read the controllers since that frame started (nvn_input_read)
+
+// NVIDIA Reflex (vulkan/reflex.c): the game's main thread, as it starts a frame, before it reads the controllers
+// (hle/framepace.c rt_vfr_update): the driver's sleep (the core let go meanwhile), then the frame's start. The main
+// thread waits for the render thread right after it reads them, so a sleep on that one left the input to grow old. Once
+// for each reading: paused, the game updates its clock twice a frame.
+void nvn_sim_start(void) {
+    if (!backend_latency_on() || !atomic_exchange_explicit(&g_lat_read, false, memory_order_relaxed)) return;
+    if (host_work()) kernel_host_work_begin();
+    uint64_t f = backend_frame_start();
+    if (host_work()) kernel_host_work_end();
+    backend_frame_started(f);
+    atomic_store_explicit(&g_lat_sim, f, memory_order_relaxed);
+    if (backend_frame_paced()) atomic_store_explicit(&g_lat_held, true, memory_order_relaxed);
+}
+
+// The game read the controllers (hle/input.c)
+void nvn_input_read(void) { atomic_store_explicit(&g_lat_read, true, memory_order_relaxed); }
+
+// The render thread, after a present: what it draws next is the frame the main thread is making. 0 without a new one
+// (an id goes to one present only)
 static void frame_next(void) {
+    static uint64_t last;
     uint64_t f = 0;
     if (backend_latency_on()) {
-        if (host_work()) kernel_host_work_begin();
-        f = backend_frame_start();
-        if (host_work()) kernel_host_work_end();
+        f = atomic_load_explicit(&g_lat_sim, memory_order_relaxed);
+        if (f <= last) f = 0;
+        else last = f;
     }
     atomic_store_explicit(&g_lat_frame, f, memory_order_relaxed);
 }

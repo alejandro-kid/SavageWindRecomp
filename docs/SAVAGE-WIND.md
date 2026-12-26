@@ -2216,8 +2216,10 @@ NVIDIA's SDK). The row is greyed where the driver has no such extension (AMD, In
 frame begin; the frame's command lists are translated on the queue thread, submitted by the recorder and drawn while
 the game goes on. Without Reflex a frame made early waits in `present_pace` for its turn on the frame rate's grid,
 after the game made it, and with the GPU the slower side frames wait in that line. With Reflex on, the present is
-queued at once and the render thread calls the driver's sleep (`vkLatencySleepNV`) right after it, before the next
-frame starts: the driver holds the frame's start until it reaches a free GPU, and no sooner than its minimum interval
+queued at once, and the game's main thread calls the driver's sleep (`vkLatencySleepNV`) as it starts a frame, before
+it reads the controllers (`hle/framepace.c` `rt_vfr_update`): that thread reads them and then waits for the render
+thread, so a sleep on the render thread left the input to grow old.
+The driver holds the frame's start until it reaches a free GPU, and no sooner than its minimum interval
 after the last one, which is `framepace_period_ns()` (the drawn frame's: the menus, the 30 fps cap and frame
 generation's 1 / (n + 1) are followed as the pacer follows them). `present_pace` keeps its grid for the game's clock
 (`framepace_presented`) without waiting: a present within a period of the grid steps the clock by the period, as
@@ -2226,9 +2228,9 @@ before; one further off starts the grid again. On + Boost also sets `lowLatencyB
 **Frames and markers.** Each frame the game draws gets an id (a multiple of 8) at its start. It goes with the frame's
 command lists and present through the submission queue (`objects.c` `QOp.frame`), on its submissions
 (`VkLatencySubmissionPresentIdNV`, `record.c`) and its present (`VkPresentIdKHR`, `device.c` `queue_present`), and the
-markers name it: simulation start and end on the render thread, render submit start and end on the queue thread,
-present start and end where it is presented. Frame generation's frames are presented without one. With
-`SAVAGEWIND_LOG_PRESENT` every present gets an id from the same increasing sequence (the gap of 8 leaves room), and
+markers name it: simulation start on the game's main thread, its end on the render thread, render submit start and end
+on the queue thread, present start and end where it is presented. Frame generation's frames are presented without one.
+With `SAVAGEWIND_LOG_PRESENT` every present gets an id from the same increasing sequence (the gap of 8 leaves room), and
 the timing's waiter waits for the ids given. The swapchain is made with `VkSwapchainLatencyCreateInfoNV` while Reflex
 or its reports are on, and made again when that changes; the sleep mode is set again on every new swapchain and when
 the mode or the interval changes.
@@ -2258,6 +2260,10 @@ from the driver's reports, `SAVAGEWIND_REFLEX_STATS=120` in both; the frame colu
 | | On | 105.7 | 88.3 | 9 | 11.3 ms | 23.4 ms (24.1) |
 | DLSS frame generation 2x, 120 (60 drawn) | Off | 60.0 | 58.6 | 2 | 17.1 ms | 35.8 ms (36.2) |
 | | On | 60.0 | 55.1 | 4 | 18.2 ms | 31.1 ms (35.8) |
+
+The table is from before the sleep moved to the main thread. Since then, simulation start is next to the controllers'
+reading, so the latency the driver reports includes a wait it did not count before and does not compare with the
+table's.
 
 Reflex takes 7.6 ms off at 60, 13.9 ms when the GPU is the limit and 4.7 ms with frame generation (the drawn frames'
 latency), and next to nothing when the CPU is the limit. The cost is in the evenness: in those three cases the 1 % low
