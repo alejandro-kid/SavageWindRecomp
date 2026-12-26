@@ -302,6 +302,17 @@ static void cmd_skipfs(int argc, char **argv, ControlReply *r) {
     g_skip_fs_gen++;
     control_field_str(r, "skipping", g_skip_fs_live);
 }
+// skipcs <addr|hash>[,<addr|hash>...] | off: the compute shaders whose dispatches the renderer skips, by code
+// address (the [dispatch] log's "cs") or hash (as SAVAGEWIND_SAVE_MSL names build/glsl/<addr>_<hash>_cs.glsl),
+// from the next dispatch on; for measuring what a compute shader costs without a restart
+char g_skip_cs_live[256];
+volatile int g_skip_cs_gen;
+static void cmd_skipcs(int argc, char **argv, ControlReply *r) {
+    if (argc != 2 || strlen(argv[1]) >= sizeof g_skip_cs_live) { control_fail(r, "Usage: skipcs <addr|hash>[,<addr|hash>...] | off"); return; }
+    snprintf(g_skip_cs_live, sizeof g_skip_cs_live, "%s", strcmp(argv[1], "off") ? argv[1] : "");
+    g_skip_cs_gen++;
+    control_field_str(r, "skipping", g_skip_cs_live);
+}
 // prof [start | stop | toggle | status | report]: the on-demand profiler (runtime/prof.h; report with tools/swprof.py)
 static void cmd_prof(int argc, char **argv, ControlReply *r) {
     char out[512];
@@ -556,6 +567,7 @@ void control_prof_init(void) {
         {"gpuprof", "", "GPU time per pass of the next frame, to the log", cmd_gpuprof},
         {"dumpframe", "", "Every pass of the next frame as build/pass_<frame>_NNN.png (as F9)", cmd_dumpframe},
         {"skipfs", "<hash>[,<hash>...] | off", "Skip draws of these fragment shaders (finding an effect's draws)", cmd_skipfs},
+        {"skipcs", "<addr|hash>[,<addr|hash>...] | off", "Skip dispatches of these compute shaders (code address or hash)", cmd_skipcs},
         {"threads", "", "CPU time so far of each game thread and the render threads (ms)", cmd_threads},
         {"prof", "[start | stop | toggle | status | report]", "Profiler capture (swprof.py reads the file)", cmd_prof},
     };
