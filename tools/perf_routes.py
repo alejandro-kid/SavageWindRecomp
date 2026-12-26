@@ -97,6 +97,16 @@ def amdgpu_dir():
     return None
 
 
+def cpu_mhz():
+    """The mean current clock of the CPUs (MHz, cpufreq's scaling_cur_freq); -1.0 without cpufreq."""
+    import glob
+    cpu = []
+    for p in glob.glob('/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq'):
+        with open(p) as f:
+            cpu.append(float(f.read()) / 1e3)
+    return statistics.mean(cpu) if cpu else -1.0
+
+
 def amdgpu_read(d):
     """GPU clock (MHz: hwmon freq1_input, else the starred line of pp_dpm_sclk), load (%), power (W: the APU's, hwmon
     power1_average: on the Steam Deck CPU and GPU share it, capped at 15 W), mean CPU clock (MHz)."""
@@ -116,11 +126,7 @@ def amdgpu_read(d):
             with open(p) as f:
                 power = float(f.read()) / 1e6
             break
-    cpu = []
-    for p in glob.glob('/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq'):
-        with open(p) as f:
-            cpu.append(float(f.read()) / 1e3)
-    return [clock, load, power, statistics.mean(cpu) if cpu else -1.0]
+    return [clock, load, power, cpu_mhz()]
 
 
 def gpu_sampler(stop, out):
@@ -135,7 +141,7 @@ def gpu_sampler(stop, out):
                 continue
             line = subprocess.run([exe, '--query-gpu=clocks.gr,utilization.gpu,power.draw', '--format=csv,noheader,nounits'],
                                   capture_output=True, text=True, timeout=5).stdout.strip().splitlines()[0]
-            out.append([float(v) for v in line.split(',')])
+            out.append([float(v) for v in line.split(',')] + [cpu_mhz()])
         except (OSError, ValueError, IndexError, AttributeError, subprocess.SubprocessError):
             pass
 
@@ -709,15 +715,50 @@ def measure(game, args, log_path, route, run_dir, tag):
     return res
 
 
+SLOW_SHARE = 0.8  # when the busiest part of the frame is under this share, the machine was slow, not the game
+CAP_SHARE = 0.8  # (frame cap) and the run is under this share of the cap: the cap is not what holds it back
+
+
+def frame_cap(env, environ=None):
+    """The frame cap the game runs with: the last SAVAGEWIND_FPS in env (the --env list of VAR=value, applied last by
+    launch), else SAVAGEWIND_FPS in environ (os.environ when None). 0.0 when unset, not a number or not above 0."""
+    if environ is None:
+        environ = os.environ
+    value = None
+    for e in env:
+        name, _, val = e.partition('=')
+        if name == 'SAVAGEWIND_FPS':
+            value = val
+    if value is None:
+        value = environ.get('SAVAGEWIND_FPS')
+    try:
+        cap = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return cap if cap > 0 else 0.0
+
+
+def slow_run(res, cap):
+    """True when none of res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1) reaches
+    SLOW_SHARE * res['frame_ms_avg'] and, with a frame cap (cap, frame_cap() above 0), res['fps_avg'] is under
+    CAP_SHARE * cap. False when res['frame_ms_avg'] <= 0 or when res['game_ms'] < 0."""
+    f = res['frame_ms_avg']
+    if f <= 0 or res['game_ms'] < 0:
+        return False
+    if max(res['game_ms'], res['render_ms'], res['gpu_ms'], res.get('recorder_ms', -1)) >= SLOW_SHARE * f:
+        return False
+    return cap <= 0 or res['fps_avg'] < CAP_SHARE * cap
+
+
 def limiter(r):
-    """The busiest of main thread, render thread and GPU, as a share of the frame time (under 80%: none)."""
+    """The busiest of main thread, render thread and GPU, as a share of the frame time (under SLOW_SHARE: none)."""
     f = r['frame_ms_avg']
     if f <= 0 or r['game_ms'] < 0:
         return '?'
     parts = {'game': r['game_ms'], 'render': r['render_ms'], 'gpu': r['gpu_ms'], 'recorder': r.get('recorder_ms', -1)}
     name, ms = max(parts.items(), key=lambda kv: kv[1])
     share = ms / f
-    return '{} {:.0f}%'.format(name, share * 100) if share >= 0.8 else 'none ({} {:.0f}%)'.format(name, share * 100)
+    return '{} {:.0f}%'.format(name, share * 100) if share >= SLOW_SHARE else 'none ({} {:.0f}%)'.format(name, share * 100)
 
 
 FIELDS = ['config', 'size', 'run', 'route', 'fps_avg', 'low1_fps', 'frame_ms_avg', 'p99_ms', 'max_ms', 'over33', 'over50',
@@ -730,7 +771,7 @@ FIELDS = ['config', 'size', 'run', 'route', 'fps_avg', 'low1_fps', 'frame_ms_avg
           'gpu_local_med_mb', 'gpu_host_peak_mb', 'gpu_host_med_mb', 'heaps', 'tex_astc_native_mb', 'tex_astc_rgba8_mb',
           'tex_astc_src_mb', 'tex_bc_mb', 'tex_rt_mb', 'tex_other_mb', 'astc_ms', 'median_ms', 'hitches', 'hitch_ms',
           'hitch_causes', 'win_builds', 'win_build_wait_ms', 'win_upload_mb', 'win_file_mb', 'win_faults', 'trace_cost_us',
-          'memstats_us', 'cpu_clock_mhz']
+          'memstats_us', 'cpu_clock_mhz', 'slow']
 
 
 
@@ -778,6 +819,9 @@ def run_route(args, w, f, size, i, route, attempt):
         time.sleep(args.after_boot)
         res = measure(game, args, game_log(args, run_dir), route, run_dir, tag)
         res.update(config=args.config, size=size, run=i, others=len(set(busy) | set(others(args.tree))))
+        res['slow'] = int(slow_run(res, frame_cap(args.env)))
+        if res['slow'] and attempt == 1:
+            raise RuntimeError('slow run: {limiter}, {fps_avg:.1f} fps (the machine, not the game); again'.format(**res))
         if attempt > 1:
             res['look'] += ' (attempt {})'.format(attempt)
         w.writerow({k: round(v, 2) if isinstance(v, float) else v for k, v in res.items()})
@@ -876,6 +920,10 @@ def table(args):
     for d in args.dirs:
         with open(os.path.join(d, 'results.csv'), encoding='utf-8') as f:
             rows += list(csv.DictReader(f))
+    slow = [r for r in rows if r.get('slow') == '1']
+    if slow:
+        print(f'({len(slow)} slow runs left out: the machine was slow)')
+    rows = [r for r in rows if r.get('slow') != '1']
     groups = {}
     for r in rows:
         groups.setdefault((r['config'], r['size'], r['route']), []).append(r)
