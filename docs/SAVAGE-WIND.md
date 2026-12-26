@@ -1601,6 +1601,10 @@ Pendiente:
        esperan un mutex, también su palabra (el handle del dueño). En Linux el volcado incluye también la pila
        nativa de cada hilo del juego y la de los demás hilos del proceso (ventana, runtime y controlador gráfico),
        con «no answer» para los que no responden.
+     - En Linux, `kill -QUIT <pid>` (lo mismo que pulsar Ctrl+\ en la terminal) provoca un volcado de los hilos
+       del juego con la línea `[threads] asked for with SIGQUIT by process <pid>`; el juego continúa. Funciona
+       también con `SAVAGEWIND_HANG_WATCH=0`, y cada nueva señal produce su propio volcado. En Linux, además, el
+       registro de `SAVAGEWIND_HANG_WATCH` avisa si la ventana deja de responder.
      - Audio: `SAVAGEWIND_AUDIO_LOG=1` (cada 10 s: tiempo de render, espera del mutex del renderer, cortes del
        dispositivo, pico), `SAVAGEWIND_AUDIO_WAV=<archivo>` (graba la salida), `SAVAGEWIND_AUDIO_DFC=0` (vuelve
        al HLE de `audren:u`).
