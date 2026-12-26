@@ -1293,6 +1293,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "La luna rossa inizia appena chiudi questo menu.")
 T("A blood moon can only start in the open world.", "Una luna rossa può iniziare solo nel mondo aperto.")
 T("Developer options", "Opzioni sviluppatore")
+T("Compute writes through video memory", "Scritture di calcolo attraverso la memoria video")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "Gli shader di calcolo che scrivono nella memoria del gioco lavorano su una copia nella memoria video, e la scheda grafica copia indietro il risultato in un colpo solo. Più veloce quando la memoria del gioco è lontana dalla scheda grafica. Ha effetto quando premi GIOCA.")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "I comandi da sviluppatore e i trucchi della console (give, tp, time, bloodmoon), e le schede Cheats e Teleport del menu di Savage Wind. Come avviare il gioco con -dev. Vale quando premi GIOCA.")
 
 // Mods tab (runtime/ui/mods_tab.mm)
