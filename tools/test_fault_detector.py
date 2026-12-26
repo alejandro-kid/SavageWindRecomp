@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import fault_detector
@@ -122,6 +123,60 @@ class FaultDetectorTest(unittest.TestCase):
         text = self.report(out)
         self.assertIn('[memory] FATAL: the GPU ran out of memory', text)
         self.assertIn('[crash] *** signal 11 accessing 0x0', text)
+
+    def test_hang_category(self):
+        self.assertEqual(fault_detector.classify('[hang-watch] no frame for 15 s'), 'hang')
+        self.assertEqual(fault_detector.classify('[test_run] hung at 20 s: no frame for 15 s'), 'hang')
+        self.log('[test_run] hung at 20 s: no frame for 15 s\n*** signal 11 accessing 0x0\n')
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        text = self.report(out)
+        self.assertIn('[hang] [test_run] hung at 20 s: no frame for 15 s', text)
+        self.assertIn('[crash] *** signal 11 accessing 0x0', text)
+
+    def test_hang_report(self):
+        self.log('[test_run] hung at 20 s: no frame for 15 s\n')
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        text = self.report(out)
+        line = next(ln for ln in text.splitlines() if ln.startswith('Categories:'))
+        self.assertIn('hang', line)
+
+    def test_romfs_list_not_classified(self):
+        self.log('last RomFS files read (newest last):\n  FATAL: something.bin\nFATAL: boom\n')
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        text = self.report(out)
+        self.assertNotIn('FATAL: something.bin', text)
+        self.assertIn('[crash] FATAL: boom', text)
+
+    def test_redact_home_and_user(self):
+        home = '/tmp/redact_test_home'
+        user = 'redact_test_user'
+        env = {'HOME': home, 'LOGNAME': user, 'USER': user, 'LNAME': user, 'USERNAME': user}
+        with mock.patch.dict(os.environ, env):
+            self.log(f'FATAL: cannot open {home}/save.dat for {user}\n')
+            code, out = run(self.root)
+        self.assertEqual(code, 1)
+        text = self.report(out)
+        self.assertNotIn(home, text)
+        self.assertNotIn(user, text)
+        self.assertIn('~/save.dat', text)
+        self.assertIn('<user>', text)
+
+    def test_stacks_copied_redacted(self):
+        home = '/tmp/redact_test_home'
+        with mock.patch.dict(os.environ, {'HOME': home}):
+            self.log('FATAL: boom\n')
+            self.log(f'== 20 s\n#0  game () at {home}/game.c:1\n', name='stacks.txt', sub='run')
+            code, out = run(self.root)
+        self.assertEqual(code, 1)
+        with open(os.path.join(out, 'stacks.txt'), encoding='utf-8') as f:
+            stacks = f.read()
+        self.assertIn('== 20 s', stacks)
+        self.assertIn('~/game.c:1', stacks)
+        self.assertNotIn(home, stacks)
+        self.assertIn('Stacks: stacks.txt', self.report(out))
 
     def test_gzip_log(self):
         with gzip.open(os.path.join(self.root, 'log.txt.gz'), 'wt', encoding='utf-8') as f:
