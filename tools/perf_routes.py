@@ -41,14 +41,16 @@ except ImportError:
 # is its own boot: Continue loads straight into the place, so no long teleport has to stream a far area in (a far
 # `teleport` leaves the game waiting on its loading spinner). hop: a short teleport from there (the area is loaded)
 # with fly mode on, so Link hovers at a better viewpoint. Views checked by eye with `shot` (docs/PERF-ROUTES.md).
+# arrival: seconds to wait after the first camera for the notices a save that has not been there shows on arrival (the
+# hour set before them may not take), then hop, fly, hour and camera again; 0: none.
 ROUTES = [
-    ('plateau',  'plateau',   150.0, -3.0, 10.0, None),
-    ('kakariko', 'kakariko',  180.0, -10.0, 10.0, None),
-    ('field',    'stable',    180.0, -3.0, 10.0, None),
-    ('rito',     'rito',      180.0, -8.0, 10.0, (-3610.0, 300.0, -1730.0)),
-    ('castle',   'castle',    180.0, 0.0, 10.0, (-254.0, 260.0, -400.0)),
-    ('hateno',   'hateno',     90.0, -8.0, 10.0, None),
-    ('korok',    '462.6,249.6,-2110.1', 0.0, -8.0, 10.0, None),
+    ('plateau',  'plateau',   150.0, -3.0, 10.0, None, 0.0),
+    ('kakariko', 'kakariko',  180.0, -10.0, 10.0, None, 0.0),
+    ('field',    'stable',    180.0, -3.0, 10.0, None, 0.0),
+    ('rito',     'rito',      180.0, -8.0, 10.0, (-3610.0, 300.0, -1730.0), 75.0),
+    ('castle',   'castle',    180.0, 0.0, 10.0, (-254.0, 260.0, -400.0), 0.0),
+    ('hateno',   'hateno',     90.0, -8.0, 10.0, None, 0.0),
+    ('korok',    '462.6,249.6,-2110.1', 0.0, -8.0, 10.0, None, 0.0),
 ]
 
 # (SAVAGEWIND_SCRIPT_CLOCK=1: 30ths of a second) title, Continue. With add-on content the game opens its
@@ -539,24 +541,65 @@ def hitch_analysis(trace_path, out_path):
             'win_file_mb': tot('file_mb'), 'win_faults': int(tot('faults'))}
 
 
-def measure(game, args, log_path, route, run_dir, tag):
-    name, place, yaw, pitch, hour, hop = route
-    if hop:
-        game.cmd('teleport', *hop)
-        if game.poll(['teleport', 'status'], ('done', 'failed', 'idle'), 30) != 'done':
-            raise RuntimeError('teleport to {} failed'.format(hop))
-        game.cmd('fly', 'on')
-    game.cmd('time', 'set', hour)
-    game.cmd('time', 'freeze')
-    end = time.monotonic() + args.look_wait
-    while 'error' in game.cmd('look', yaw, pitch, ok=False):  # (no camera for a moment after a hop)
+ARRIVAL_HINT = ('probable cause: a first-arrival event the save has not passed holds the camera '
+                '(see docs/PERF-ROUTES.md)')
+
+
+def wait_camera(game, yaw, pitch, look_wait, presses):
+    """Turn the camera to yaw, pitch; returns (look status, presses of A used).
+
+    No camera (look refused for look_wait seconds, or look status 'failed'): an event holds it, so press A once a
+    second, up to presses times, until a look ends 'done'. 'timeout' is not a lost camera (some views end so).
+    """
+    end = time.monotonic() + look_wait
+    st = None
+    while True:
+        reply = game.cmd('look', yaw, pitch, ok=False)
+        if 'error' not in reply:
+            st = game.poll(['look', 'status'], ('done', 'failed', 'timeout', 'idle'), 15)
+            if st != 'failed':
+                return st, 0
+            break
         if time.monotonic() > end:
-            raise RuntimeError('look: no camera')
+            break
         time.sleep(1)
-    look = game.poll(['look', 'status'], ('done', 'failed', 'timeout', 'idle'), 15)
+    if presses <= 0:
+        if st == 'failed':
+            return st, 0
+        raise RuntimeError('look: no camera; ' + ARRIVAL_HINT)
+    for n in range(1, presses + 1):
+        game.cmd('press', 'a', ok=False)
+        time.sleep(1)
+        reply = game.cmd('look', yaw, pitch, ok=False)
+        if 'error' not in reply and game.poll(['look', 'status'], ('done', 'failed', 'timeout', 'idle'), 15) == 'done':
+            return 'done', n
+    raise RuntimeError('look: no camera after {} presses of A; {}'.format(presses, ARRIVAL_HINT))
+
+
+def measure(game, args, log_path, route, run_dir, tag):
+    name, place, yaw, pitch, hour, hop, arrival = route
+
+    def prepare():
+        if hop:
+            game.cmd('teleport', *hop)
+            if game.poll(['teleport', 'status'], ('done', 'failed', 'idle'), 30) != 'done':
+                raise RuntimeError('teleport to {} failed'.format(hop))
+            game.cmd('fly', 'on')
+        game.cmd('time', 'set', hour)
+        game.cmd('time', 'freeze')
+
+    prepare()
+    look, pressed = wait_camera(game, yaw, pitch, args.look_wait, args.arrival_presses)
+    if arrival:  # (the notices of a first arrival: wait them out, then set up again)
+        time.sleep(arrival)
+        prepare()
+        look, more = wait_camera(game, yaw, pitch, args.look_wait, args.arrival_presses)
+        pressed += more
     time.sleep(args.settle)
     game.cmd('look', yaw, pitch)  # (again: the camera can drift while the area streams in)
     look = game.poll(['look', 'status'], ('done', 'failed', 'timeout', 'idle'), 10)
+    if pressed:
+        look += ' (arrival event: {} presses of A)'.format(pressed)
     time.sleep(1)
     # 1. frame times, GPU time and CPU time per thread, with nothing else running
     gpu = []
@@ -892,6 +935,8 @@ def main(argv=None):
     rp.add_argument('--cache-reset', help='before each boot, the data root\'s cache/ replaced by a copy of <dir>/cache '
                     'and the Mesa shader cache started from <dir>/mesa (or empty): a first boot after setup')
     rp.add_argument('--look-wait', type=float, default=30, help='seconds to wait for a camera after a boot or hop')
+    rp.add_argument('--arrival-presses', type=int, default=40, help='with no camera after a boot or hop, press A once '
+                    'a second up to this many times (a first-arrival event holds the camera; 0: no presses)')
     rp.add_argument('--trace-from-boot', action='store_true', help='frame trace from the first world frames to the end '
                     'of the window (the hitches of a first boot), not just the window')
     rp.add_argument('--no-trace', action='store_true', help='no memstats / frametrace (to measure their own cost)')
