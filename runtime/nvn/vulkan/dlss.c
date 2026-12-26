@@ -739,8 +739,12 @@ static void dlss_run(void *arg) {
     unsigned cw = j->color.r.img.width, ch = j->color.r.img.height, ow = j->out.r.img.width, oh = j->out.r.img.height;
     VkFormat cf = j->color.r.img.format, of = j->out.r.img.format;
     if (!g_available) { atomic_store(&g_failed, 1); return; }
-    if (!g_feature || g_in_w != cw || g_in_h != ch || g_out_w != ow || g_out_h != oh || g_quality != j->quality ||
-        g_color_format != cf || g_output_format != of) {
+    bool same = g_feature && g_in_w == cw && g_in_h == ch && g_out_w == ow && g_out_h == oh && g_color_format == cf &&
+                g_output_format == of;
+    // (a new mode changes the scene's size a frame after the setting: that frame as it was, and the feature made once)
+    static bool mode_waits;
+    mode_waits = same && g_quality != j->quality && !mode_waits;
+    if (!same || (g_quality != j->quality && !mode_waits)) {
         if (g_feature) vk_wait_idle_for_contexts();  // (frames in flight still use it)
         release_feature();
         static const int q[] = {NGX_PERF_ULTRAQUALITY, NGX_PERF_MAXQUALITY, NGX_PERF_BALANCED, NGX_PERF_MAXPERF,
