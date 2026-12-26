@@ -7938,7 +7938,9 @@ static bool pso_state_ok(const PipeState *s) {
 static void pso_warm_one(const PsoRec *r) {
     if (r->kind == 1) {
         ShaderInfo *vi = vk_translate_load_id(r->id[0], STAGE_VERTEX);
-        ShaderInfo *fi = vi ? vk_translate_load_id(r->id[1], STAGE_FRAGMENT) : NULL;
+        // (a ray tracing capture variant with ray tracing off: no draw uses it, and its push constants aren't its
+        // fragment library's, push_ranges; the list keeps it)
+        ShaderInfo *fi = vi && (rtr_on() || !vi->rt_cap) ? vk_translate_load_id(r->id[1], STAGE_FRAGMENT) : NULL;
         bool made;
         const ProgBuild *b = fi && pso_state_ok(&r->u.g) ? prog_build(vi, fi, &made) : NULL;
         if (!b) { atomic_fetch_add(&pso_skipped, 1); return; }
@@ -7962,8 +7964,8 @@ static void pso_warm_one(const PsoRec *r) {
 
 static void pso_worker_done(void) {
     if (atomic_fetch_sub(&pso_workers, 1) == 1) {
-        LOG("[pso] pre-warm done in %.0f ms: %d pipelines built, %d built first by draws, %d skipped (shaders missing or "
-            "state unsupported); pipeline cache %d hits, %d misses; shader libraries %d from the precompiled shaders, %d not "
+        LOG("[pso] pre-warm done in %.0f ms: %d pipelines built, %d built first by draws, %d skipped (shaders missing, state "
+            "unsupported or ray tracing off); pipeline cache %d hits, %d misses; shader libraries %d from the precompiled shaders, %d not "
             "in them\n", (SDL_GetTicksNS() - pso_t0) / 1e6, atomic_load(&pso_built), atomic_load(&pso_found), atomic_load(&pso_skipped),
             atomic_load(&pso_cache_hits), atomic_load(&pso_cache_misses), atomic_load(&pre_libs_found), atomic_load(&pre_libs_missed));
         vk_xlate_variant_log();
