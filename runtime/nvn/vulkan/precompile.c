@@ -55,6 +55,7 @@
 #include "../maxwell/loop_shadow.h"
 #include "shaders.h"
 #include "vk.h"
+#include "raytrace.h"
 
 bool shader_precompile_available(void) { return true; }
 
@@ -517,6 +518,7 @@ static uint64_t job_hash(int shader, const ShaderKey *k) {
 }
 
 static void add_job(Jobs *J, int shader, const ShaderKey *k, bool mvec) {
+    if (k->rt_cap && !rtr_supported()) return;  // (never drawn here, and its push constants may be more than the card takes)
     uint64_t h = job_hash(shader, k);
     if ((J->set_n + 1) * 2 > J->set_cap) {
         size_t cap = J->set_cap ? J->set_cap * 2 : 1 << 15;
