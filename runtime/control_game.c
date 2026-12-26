@@ -25,6 +25,7 @@ bool control_shot_now(const char *path);  // the image of the frame being presen
 void test_warp_set_hour(float hour);  // runtime/services/test_warp.c
 void test_warp_hold_hour(float hour);
 float test_warp_hour(bool *held);
+float test_warp_clock(void);
 
 // ---- fps over the last second, kept every frame
 #define FPS_WINDOW_NS 1000000000ull
@@ -60,6 +61,8 @@ static void cmd_state(int argc, char **argv, ControlReply *r) {
     float hour = test_warp_hour(&held);
     if (hour >= 0) control_field_num(r, "hour", hour);  // (left out before the world exists)
     control_field_bool(r, "hour_held", held);
+    float clock = test_warp_clock();
+    if (clock >= 0) control_field_num(r, "clock", clock);  // (the game's clock: differs from hour if it did not take it)
     extern bool framepace_menu_ui(void), menu_is_open(void);
     control_field_bool(r, "game_menu", framepace_menu_ui());  // (the pause menu, the map, the inventory: a game menu is up)
     control_field_bool(r, "overlay_menu", menu_is_open());     // (Savage Wind's F1 menu)
@@ -92,6 +95,8 @@ static void cmd_time(int argc, char **argv, ControlReply *r) {
     float hour = test_warp_hour(&held);
     if (hour >= 0) control_field_num(r, "hour", hour);
     control_field_bool(r, "hour_held", held);
+    float clock = test_warp_clock();
+    if (clock >= 0) control_field_num(r, "clock", clock);  // (the game's clock: differs from hour if it did not take it)
 }
 
 // ---- bloodmoon: the game's own blood moon (runtime/blood_moon.c), as Cheats > Blood moon now. It waits for the console
