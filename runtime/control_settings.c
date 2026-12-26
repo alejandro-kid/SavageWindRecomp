@@ -290,7 +290,14 @@ static void cmd_set(int argc, char **argv, ControlReply *r) {
     if (is(s, "fullscreen")) menu_request_window_apply();
     // Do not call settings_save(): file I/O on the presenting thread would block. A menu save may persist these.
     emit(s, r);
-    control_field_str(r, "applied", text || voice || is(s, "precompile_shaders") ? "needs_restart" : "live");
+#ifndef SW_METAL
+    // (ray tracing's rows that take the next start: raytrace.c knows, as for the start screen, #1363)
+    extern bool rtr_restart_needed(void);
+    bool rt_next = !strncmp(s->key, "rt", 2) && rtr_restart_needed();
+#else
+    bool rt_next = false;
+#endif
+    control_field_str(r, "applied", text || voice || rt_next || is(s, "precompile_shaders") ? "needs_restart" : "live");
 }
 void control_settings_init(void) {
     static const ControlCmd get[] = {
