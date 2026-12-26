@@ -1286,6 +1286,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "ירח הדם מתחיל ברגע שסוגרים את התפריט.")
 T("A blood moon can only start in the open world.", "ירח דם יכול להתחיל רק בעולם הפתוח.")
 T("Developer options", "אפשרויות מפתח")
+T("Compute writes through video memory", "כתיבת חישוב דרך זיכרון הווידאו")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "שיידי חישוב שכותבים לזיכרון המשחק פועלים על עותק בזיכרון הווידאו, וכרטיס המסך מעתיק את התוצאה בחזרה במכה אחת. מהיר יותר כשזיכרון המשחק רחוק מכרטיס המסך. נכנס לתוקף כשלוחצים על שחקו.")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "פקודות המפתח והצ'יטים של הקונסולה (give, tp, time, bloodmoon), והלשוניות Cheats ו-Teleport בתפריט של Savage Wind. כמו להפעיל את המשחק עם -dev. נכנס לתוקף כשלוחצים על שחקו.")
 
 // Mods tab (runtime/ui/mods_tab.mm)

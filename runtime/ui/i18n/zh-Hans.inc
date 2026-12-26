@@ -1293,6 +1293,8 @@ T("The game's own blood moon: its cutscene, and the monsters and materials come 
 T("The blood moon starts once you close this menu.", "关闭本菜单后血月开始。")
 T("A blood moon can only start in the open world.", "血月只能在开放世界中开始。")
 T("Developer options", "开发者选项")
+T("Compute writes through video memory", "计算通过显存写入")
+T("Compute shaders that write to the game's memory work on a copy in video memory, and the graphics card copies the result back in one go. Faster when the game's memory is far from the graphics card. Takes effect when you press Play.", "写入游戏内存的计算着色器会先在显存中的副本上工作，然后由显卡一次性将结果复制回来。游戏内存离显卡较远时更快。按下开始游戏时生效。")
 T("The console's developer commands and cheats (give, tp, time, bloodmoon), and the Cheats and Teleport tabs of the Savage Wind menu. The same as starting the game with -dev. Takes effect when you press Play.", "控制台的开发者命令和作弊（give、tp、time、bloodmoon），以及 Savage Wind 菜单的 Cheats 和 Teleport 标签页。等同于用 -dev 启动游戏。按下“开始游戏”时生效。")
 
 // Mods tab (runtime/ui/mods_tab.mm)

@@ -92,6 +92,16 @@ int lf_index(const LfList *l, const char *name);  // -1 = not in the list
 LfError lf_set(LfList *l, const char *name, const char *value);
 void lf_remove(LfList *l, int index);
 
+// SAVAGEWIND_OPT_ON (runtime/benchopt.h) is a comma list of <switch>[=<value>] entries. A start screen checkbox for one
+// switch edits only that switch's entry and keeps the others as they are, in their order.
+#define LF_OPT_ON "SAVAGEWIND_OPT_ON"
+// Is <opt> in the list's SAVAGEWIND_OPT_ON: a bare entry, or one whose value is not 0 (atoi, as runtime/benchopt.c)?
+bool lf_opt_on(const LfList *l, const char *opt);
+// Puts <opt>=<value> into SAVAGEWIND_OPT_ON, in place of that switch's entry or after the others. value NULL takes the
+// entry out, and SAVAGEWIND_OPT_ON with it when no entry is left. Returns LF_OK, or lf_set's error (then the list is
+// unchanged).
+LfError lf_opt_on_set(LfList *l, const char *opt, const char *value);
+
 // The file's text: one NAME=value per line; a bare NAME means NAME=1; blank lines and # lines are skipped; lines that
 // don't pass lf_check are skipped too. Returns how many lines were skipped for a problem.
 int lf_parse(LfList *l, const char *text);
