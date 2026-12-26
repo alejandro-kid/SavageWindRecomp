@@ -5,6 +5,7 @@ Standard library only (Python 3.8+). Drives the game through the control socket 
 Docs: docs/PERF-ROUTES.md.
 
   perf_routes.py run   --tree <worktree> --save <save folder> --out <dir> [--size 2560x1440 ...] [--runs 3] ...
+  perf_routes.py soak  --save <save folder> --out <dir> --points x,y,z [x,y,z ...] [--hours 2] ...
   perf_routes.py table <dir> [<dir>...]       markdown table (median and spread over runs) from results.csv files
 
 Every boot plays the same routes in the same order: fly mode on, teleport, camera, fixed hour (frozen), settle,
@@ -881,6 +882,263 @@ def run(args):
             shutil.rmtree(backup)
 
 
+SOAK_FIELDS = ['t_s', 'point', 'teleport', 'alive', 'answer_ms', 'fps_avg', 'p99_ms', 'max_ms', 'over50',
+               'rss_mb', 'gpu_local_mb', 'gpu_host_mb', 'sys_used_mb', 'x', 'y', 'z',
+               'message', 'presses', 'retry', 'clock', 'game_menu']
+
+
+def theil_sen(xs, ys):
+    """Median of the slopes (ys[j] - ys[i]) / (xs[j] - xs[i]) over all pairs i < j with xs[j] != xs[i];
+    None when there is no such pair."""
+    slopes = [(ys[j] - ys[i]) / (xs[j] - xs[i])
+              for i in range(len(xs)) for j in range(i + 1, len(xs)) if xs[j] != xs[i]]
+    return statistics.median(slopes) if slopes else None
+
+
+def soak_points(texts):
+    """['x,y,z', ...] -> [(x, y, z), ...] as floats; ValueError('bad point: <text>') for anything else
+    (not three comma-separated numbers)."""
+    points = []
+    for text in texts:
+        parts = text.split(',')
+        try:
+            if len(parts) != 3:
+                raise ValueError
+            points.append(tuple(float(p) for p in parts))
+        except ValueError:
+            raise ValueError(f'bad point: {text}')
+    return points
+
+
+def soak_verdict(rows, hours, warmup_s, max_slope_mb_h):
+    """rows: SOAK_FIELDS dicts (numbers, not strings). Returns a dict with exactly these keys:
+    'duration_h': last row's t_s / 3600 (0.0 with no rows);
+    'died': True if any row has alive == 0;
+    'hung': True if any row has alive == 2;
+    'rss_slope_mb_h', 'gpu_slope_mb_h': theil_sen over rows with alive == 1, t_s >= warmup_s and the value
+        >= 0 (rss_mb; gpu_local_mb), times in hours; None with no slope;
+    'teleport_failures': number of rows whose teleport is neither '' nor 'done' (reported, not a reason);
+    'teleport_recovered': number of rows whose teleport is 'failed' and retry is 'done' (reported, not a reason);
+    'ok': no reason below;
+    'reasons': list, in this order, of those that apply:
+        'process died', 'game stopped answering',
+        'short: {duration_h:.2f} h of {hours:.2f} h' (duration_h < hours - 1/60),
+        'rss grows {rss_slope_mb_h:.1f} MB/h (max {max_slope_mb_h:.1f})' (slope > max),
+        'gpu memory grows {gpu_slope_mb_h:.1f} MB/h (max {max_slope_mb_h:.1f})' (slope > max)."""
+    def slope(key):
+        sel = [r for r in rows if r['alive'] == 1 and r['t_s'] >= warmup_s and r[key] >= 0]
+        return theil_sen([r['t_s'] / 3600 for r in sel], [r[key] for r in sel])
+
+    duration_h = rows[-1]['t_s'] / 3600 if rows else 0.0
+    died = any(r['alive'] == 0 for r in rows)
+    hung = any(r['alive'] == 2 for r in rows)
+    rss_slope = slope('rss_mb')
+    gpu_slope = slope('gpu_local_mb')
+    teleport_failures = sum(1 for r in rows if r['teleport'] not in ('', 'done'))
+    teleport_recovered = sum(1 for r in rows if r['teleport'] == 'failed' and r['retry'] == 'done')
+    reasons = []
+    if died:
+        reasons.append('process died')
+    if hung:
+        reasons.append('game stopped answering')
+    if duration_h < hours - 1 / 60:
+        reasons.append(f'short: {duration_h:.2f} h of {hours:.2f} h')
+    if rss_slope is not None and rss_slope > max_slope_mb_h:
+        reasons.append(f'rss grows {rss_slope:.1f} MB/h (max {max_slope_mb_h:.1f})')
+    if gpu_slope is not None and gpu_slope > max_slope_mb_h:
+        reasons.append(f'gpu memory grows {gpu_slope:.1f} MB/h (max {max_slope_mb_h:.1f})')
+    return {
+        'duration_h': duration_h,
+        'died': died,
+        'hung': hung,
+        'rss_slope_mb_h': rss_slope,
+        'gpu_slope_mb_h': gpu_slope,
+        'teleport_failures': teleport_failures,
+        'teleport_recovered': teleport_recovered,
+        'ok': not reasons,
+        'reasons': reasons,
+    }
+
+
+def _soak_reply(game, *words):
+    try:
+        reply = game.cmd(*words, ok=False)
+    except (OSError, RuntimeError, ValueError):
+        return {}
+    if not isinstance(reply, dict) or 'error' in reply:
+        return {}
+    return reply
+
+
+def soak(args):
+    """One boot (launch + Game + wait_world, run_dir <out>/soak, SAVAGEWIND_TEST_WARP=args.place), then until
+    args.hours have passed since the world appeared: for each point of soak_points(args.points), cycling:
+    `teleport x y z` (ok=False: an error reply, e.g. 'Teleport in progress', gives status 'error' and no
+    poll), else poll `teleport status` up to 130 s (the runtime's hold gives up at 120 s) for done/failed/idle,
+    'timeout' if none. message: the error reply's 'error' text for 'error'; else the 'message' field of one more
+    `teleport status` (ok=False; '' if absent or on error). Only for 'failed': press A (`press a`, ok=False), sleep
+    1 s, send the same `teleport x y z` (ok=False) and, unless its reply has 'error', poll as above; repeat up to
+    args.arrival_presses times, stopping at the first 'done'. presses = presses sent, retry = the last retry's
+    status ('error' for an error reply; '' with no retry). Then `fly on` (ok=False); then one sample every
+    args.interval seconds until args.dwell seconds at the point have passed. The first row after a teleport has
+    teleport = that status ('done', 'failed', 'idle', 'timeout' or 'error'), and its message, presses and retry;
+    the others teleport '', message '', presses 0, retry ''. A teleport that is not 'done' does not stop the
+    session.
+    A sample: proc.poll() not None -> row alive 0 and stop. Else `state` timed (answer_ms); if it raises
+    OSError, retry (new connection, as wait_world does) until args.hang seconds without an answer -> row
+    alive 2 and stop. Else alive 1, the `state` reply's clock (-1 if absent) and game_menu (1 true, 0 false,
+    -1 if absent), `memstats` (rss_mb, gpu_local_mb, gpu_host_mb, sys_used_mb; -1 if absent or on error),
+    `frames <min(args.interval, 60)>` (fps_avg, frame_ms_p99 -> p99_ms, frame_ms_max -> max_ms, over_50_ms ->
+    over50), `pos` (x, y, z; -1 on error). point: 1-based index into the points.
+    Writes <out>/soak.csv (header SOAK_FIELDS, one row per sample, flushed each row) and
+    <out>/soak_verdict.txt: one 'key: value' line per soak_verdict key, in the order above; prints the same
+    lines. Always stop_game at the end. Returns 0 if verdict ok, 1 if not, 2 if no world:
+    prints 'soak: no world: <exception text>' and writes no verdict."""
+    run_dir = os.path.join(args.out, 'soak')
+    shutil.rmtree(run_dir, ignore_errors=True)
+    os.makedirs(run_dir)
+    csv_path = os.path.join(args.out, 'soak.csv')
+    verdict_path = os.path.join(args.out, 'soak_verdict.txt')
+    proc, log = launch(args, run_dir, args.size[0], args.affinity, args.env + ['SAVAGEWIND_TEST_WARP=' + args.place])
+    game = None
+    try:
+        try:
+            game = Game(args.port)
+            wait_world(game, proc, args.boot)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f'soak: no world: {exc}', flush=True)
+            return 2
+        start = time.monotonic()
+        end = start + args.hours * 3600
+        points = soak_points(args.points)
+        rows = []
+        stopped = False
+        index = 0
+        with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, SOAK_FIELDS)
+            w.writeheader()
+            f.flush()
+            while not stopped and time.monotonic() < end:
+                x, y, z = points[index % len(points)]
+                point = index % len(points) + 1
+                index += 1
+                message = ''
+                presses = 0
+                retry = ''
+                try:
+                    reply = game.cmd('teleport', x, y, z, ok=False)
+                    if 'error' in reply:
+                        status = 'error'
+                        message = reply['error']
+                    else:
+                        status = game.poll(['teleport', 'status'], ('done', 'failed', 'idle'), 130)
+                        message = _soak_reply(game, 'teleport', 'status').get('message', '')
+                        if status == 'failed':
+                            for _ in range(args.arrival_presses):
+                                try:
+                                    game.cmd('press', 'a', ok=False)
+                                    presses += 1
+                                    time.sleep(1)
+                                    reply = game.cmd('teleport', x, y, z, ok=False)
+                                    if 'error' in reply:
+                                        retry = 'error'
+                                    else:
+                                        retry = game.poll(['teleport', 'status'], ('done', 'failed', 'idle'), 130)
+                                except (OSError, RuntimeError):
+                                    retry = 'error'
+                                if retry == 'done':
+                                    break
+                    game.cmd('fly', 'on', ok=False)
+                except (OSError, RuntimeError):
+                    status = 'error'
+                point_end = time.monotonic() + args.dwell
+                teleport = status
+                message_row = message
+                presses_row = presses
+                retry_row = retry
+                while not stopped and time.monotonic() < point_end and time.monotonic() < end:
+                    t_s = time.monotonic() - start
+                    row = {k: -1 for k in SOAK_FIELDS}
+                    row.update(t_s=t_s, point=point, teleport=teleport, alive=1,
+                               message=message_row, presses=presses_row, retry=retry_row)
+                    teleport = ''
+                    message_row = ''
+                    presses_row = 0
+                    retry_row = ''
+                    if proc.poll() is not None:  # (the process is gone: no point asking it anything)
+                        row['alive'] = 0
+                        rows.append(row)
+                        w.writerow(row)
+                        f.flush()
+                        stopped = True
+                        break
+                    t0 = time.monotonic()
+                    hung = False
+                    state_reply = {}
+                    try:
+                        state_reply = game.cmd('state', ok=False)
+                    except OSError:
+                        deadline = t0 + args.hang
+                        answered = False
+                        while time.monotonic() < deadline:
+                            try:
+                                game.close()
+                                game.conn = swctl.connect('127.0.0.1', game.port, 5, 30)
+                            except OSError:
+                                time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+                                continue
+                            t1 = time.monotonic()
+                            try:
+                                state_reply = game.cmd('state', ok=False)
+                            except OSError:
+                                time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+                                continue
+                            t0 = t1
+                            answered = True
+                            break
+                        hung = not answered
+                    if hung:
+                        row['alive'] = 2
+                        rows.append(row)
+                        w.writerow(row)
+                        f.flush()
+                        stopped = True
+                        break
+                    row['answer_ms'] = (time.monotonic() - t0) * 1000.0
+                    if isinstance(state_reply, dict):
+                        row['clock'] = state_reply.get('clock', -1)
+                        if 'game_menu' in state_reply:
+                            row['game_menu'] = 1 if state_reply['game_menu'] else 0
+                    mem = _soak_reply(game, 'memstats')
+                    for key in ('rss_mb', 'gpu_local_mb', 'gpu_host_mb', 'sys_used_mb'):
+                        row[key] = mem.get(key, -1)
+                    frames = _soak_reply(game, 'frames', min(args.interval, 60))
+                    row['fps_avg'] = frames.get('fps_avg', -1)
+                    row['p99_ms'] = frames.get('frame_ms_p99', -1)
+                    row['max_ms'] = frames.get('frame_ms_max', -1)
+                    row['over50'] = frames.get('over_50_ms', -1)
+                    pos = _soak_reply(game, 'pos')
+                    row['x'] = pos.get('x', -1)
+                    row['y'] = pos.get('y', -1)
+                    row['z'] = pos.get('z', -1)
+                    rows.append(row)
+                    w.writerow(row)
+                    f.flush()
+                    now = time.monotonic()
+                    wake = min(point_end, end, now + args.interval)
+                    if wake > now:
+                        time.sleep(wake - now)
+        verdict = soak_verdict(rows, args.hours, args.warmup_min * 60, args.max_slope)
+        lines = [f'{k}: {v}' for k, v in verdict.items()]
+        with open(verdict_path, 'w', encoding='utf-8') as f:
+            f.writelines(line + '\n' for line in lines)
+        for line in lines:
+            print(line, flush=True)
+        return 0 if verdict['ok'] else 1
+    finally:
+        stop_game(game, proc, log)
+
+
 def boot(args):
     """Start the game as a run would and leave it running, to check a spot by hand (swctl --port, shot)."""
     run_dir = os.path.join(args.out, 'boot')
@@ -997,6 +1255,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='action', required=True)
     rp = sub.add_parser('run')
     bp = sub.add_parser('boot')
+    sp = sub.add_parser('soak')
     rp.add_argument('--tree', default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     rp.add_argument('--save', required=True, help='save folder to copy for each boot (holds save_0)')
     rp.add_argument('--ini', help='settings to start from (default: <tree>/savagewind.ini)')
@@ -1037,9 +1296,18 @@ def main(argv=None):
     rp.add_argument('--visible', action='store_true', help='a visible window (default: SAVAGEWIND_HIDDEN=1)')
     rp.add_argument('--fullscreen', action='store_true', help='fullscreen (default: a window of --size)')
     bp.add_argument('--place', default='plateau', help='SAVAGEWIND_TEST_WARP place')
+    sp.add_argument('--place', default='plateau', help='SAVAGEWIND_TEST_WARP place of the boot')
+    sp.add_argument('--points', nargs='+', required=True, help='teleport targets, each x,y,z')
+    sp.add_argument('--hours', type=float, default=2.0, help='session length after the world appears')
+    sp.add_argument('--dwell', type=float, default=300, help='seconds at each point')
+    sp.add_argument('--interval', type=float, default=10, help='seconds between samples (at most 60)')
+    sp.add_argument('--warmup-min', type=float, default=10, help='minutes left out of the memory slopes')
+    sp.add_argument('--max-slope', type=float, default=25, help='memory growth allowed, MB per hour')
+    sp.add_argument('--hang', type=float, default=60, help='seconds without an answer that count as a hang')
     for a in rp._actions[1:]:
         if a.dest not in ('runs', 'routes', 'duration', 'settle', 'after_boot', 'top', 'config', 'sample', 'sample_us', 'first_run'):
             bp._add_action(a)
+            sp._add_action(a)
     tp = sub.add_parser('table')
     tp.add_argument('dirs', nargs='+')
     hp = sub.add_parser('rehitch', help='analyse the kept frame traces again (after a change of the hitch rules)')
@@ -1047,7 +1315,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if os.name == 'nt':  # (nm for the stack samples' symbols; the game's runtime DLLs)
         os.environ['PATH'] = r'C:\msys64\ucrt64\bin;' + os.environ.get('PATH', '')
-    if args.action in ('run', 'boot'):
+    if args.action in ('run', 'boot', 'soak'):
         absolute_paths(args)
         args.ini = args.ini or os.path.join(args.tree, 'savagewind.ini')
         if args.potato:
@@ -1055,6 +1323,16 @@ def main(argv=None):
             args.size = args.size if '--size' in (argv or sys.argv) else ['1280x720']
             args.ram_mb = args.ram_mb or 4096
             args.vram_mb = args.vram_mb or 2048
+        if args.action == 'soak':
+            if not 0 < args.interval <= 60:
+                print('soak: --interval must be in (0, 60]', file=sys.stderr)
+                return 2
+            try:
+                soak_points(args.points)
+            except ValueError as exc:
+                print(f'soak: {exc}', file=sys.stderr)
+                return 2
+            return soak(args)
         return run(args) if args.action == 'run' else boot(args)
     return table(args) if args.action == 'table' else rehitch(args)
 
