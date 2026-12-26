@@ -412,7 +412,8 @@ SITES = [
     Site('aim_offset', 'code', '94000000/fc000000 bd486e83 1e202863 bd487280 bd487684 1e242842 1e212801 bd086283', 0),
     # ... and the same two calls of the Camera rune's camera
     Site('finder_angles', 'code', '94000000/fc000000 f84443e8 aa1603e0 f9001fe8 b9404fe8 b90043e8 94000000/fc000000 360000a0', 0),
-    Site('finder_offset', 'code', '94000000/fc000000 bd486e63 1e202860 bd487263 1e212861 bd487663 bd086260 1e232842', 0),
+    Site('finder_offset', 'code', '94000000/fc000000 bd486e63 1e202860 bd487263 1e212861 bd487663 bd086260 1e232842 '
+         'bd086661 bd086a62 bd415e80', 0),
     # ... and CameraAiming2's (the camera for a held item)
     Site('cam_pitch_item', 'code', '94000000/fc000000 1e20400b 94000000/fc000000 f9400268/ffc003ff 1e200960 bd400101 '
          '90000008/9f00001f 1e210800', 5),
