@@ -4826,6 +4826,8 @@ void vk_shaders_init(void);
 // GPU lock stop here, so the recorder cannot present a surface the window manager has already destroyed.
 static void vk_close_gate(void) {
     if (atomic_exchange_explicit(&g_closing, true, memory_order_acq_rel)) return;  // idempotent
+    extern void vk_pso_prewarm_stop(void);
+    vk_pso_prewarm_stop();  // (before the GPU lock: a frame waiting for the pre-warm holds it, pso_wait)
     gpu_lock();  // boot_hold is the GPU lock's (boot_held); let go before the waits below
     atomic_store(&boot_drawing, false);
     boot_hold = false;
@@ -4833,6 +4835,7 @@ static void vk_close_gate(void) {
     rec_stop_request();
     { extern void nvn_queue_stop(void); nvn_queue_stop(); }
     present_thread_stop();
+    vk_pso_prewarm_stop();  // (the pipeline pre-warm builds on the device: stopped before exit runs any handler)
 }
 
 // (exit, GPU lock held, after vk_close_gate) the GPU's work finished, once, then NVIDIA's NGX shut down (ngx) while its
