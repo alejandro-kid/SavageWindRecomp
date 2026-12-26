@@ -478,7 +478,7 @@ typedef struct {
     VkSemaphoreSubmitInfo wait[2], sig[2];
     uint32_t ncb, nwait, nsig;
     uint64_t seq;
-    uint64_t frame;  // NVIDIA Reflex's id of the game's frame it belongs to (reflex.c; 0: none, nothing chained)
+    uint64_t frame;  // NVIDIA Reflex's id of the game's frame it belongs to (reflex.c; 0: none)
 } SubmitArgs;
 static void submit_run(const void *p) {
     const SubmitArgs *a = p;
@@ -486,8 +486,11 @@ static void submit_run(const void *p) {
                         .signalSemaphoreInfoCount = a->nsig, .pSignalSemaphoreInfos = a->sig,
                         .waitSemaphoreInfoCount = a->nwait, .pWaitSemaphoreInfos = a->wait};
 #ifdef VK_NV_low_latency2
+    // (the queue remembers the last id given, and a submission without one counts as that frame's: a 0 clears it)
+    static bool frame_held;
     VkLatencySubmissionPresentIdNV lp = {.sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV, .presentID = a->frame};
-    if (a->frame) si.pNext = &lp;
+    if (a->frame || frame_held) si.pNext = &lp;
+    frame_held = a->frame != 0;
 #endif
     SW_ZONE("vkQueueSubmit2");
     { extern void vk_present_submit_gate(uint64_t seq); vk_present_submit_gate(a->seq); }  // (device.c: frame generation's presents)
