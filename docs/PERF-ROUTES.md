@@ -69,9 +69,10 @@ Recorder presents already in flight at trace start are not timed. The waits can 
 the present. Don't add them to the frame time. The automatic hitch classification stays the same.
 
 `game_ms` and `render_ms` are those busy shares times the frame time. **limiter** is the largest of main busy, render
-busy and GPU time as a share of the frame time ("none" under 80%). The stack samples slow the game a little, which is why
-they come after the timed window. CPU time from `threads` is not used for the limiter: three game threads spin while
-they wait (an SDK event thread, the audio render thread and one game thread), so they always show 100%.
+busy and GPU time as a share of the frame time (under 80%: the GPU if its measured use reaches 80%, else "none"). The
+stack samples slow the game a little, which is why they come after the timed window. CPU time from `threads` is not
+used for the limiter: three game threads spin while they wait (an SDK event thread, the audio render thread and one
+game thread), so they always show 100%.
 
 ## Running it
 
