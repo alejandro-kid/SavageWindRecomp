@@ -45,6 +45,14 @@ class SlowRunTests(unittest.TestCase):
     def test_gpu_bound_run_is_not_slow(self):
         self.assertFalse(routes.slow_run(NORMAL, 0.0))
 
+    def test_busy_gpu_with_low_gpu_ms_is_not_slow(self):
+        fg4 = {'frame_ms_avg': 31.0, 'game_ms': 7.4, 'render_ms': 7.5, 'gpu_ms': 23.05, 'recorder_ms': 7.2, 'fps_avg': 32.3}
+        self.assertFalse(routes.slow_run(dict(fg4, gpu_util_pct=90.15), 0.0))
+        self.assertTrue(routes.slow_run(dict(fg4, gpu_util_pct=75.0), 0.0))
+        self.assertTrue(routes.slow_run(dict(fg4, gpu_util_pct=-1), 0.0))
+        self.assertEqual(routes.limiter(dict(fg4, gpu_util_pct=90.15)), 'gpu 90%')
+        self.assertEqual(routes.limiter(dict(fg4, gpu_util_pct=75.0)), 'none (gpu 74%)')
+
     def test_unknown_parts_are_not_slow(self):
         self.assertFalse(routes.slow_run(dict(SLOW, game_ms=-1), 0.0))
 
