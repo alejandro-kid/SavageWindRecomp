@@ -178,3 +178,11 @@ bool quick_replace_enabled(void) { return false; }
 bool quick_replace_active(void) { return false; }
 bool quick_replace_card_drop_allowed(void) { return false; }
 bool quick_replace_card_sort_allowed(uint64_t scr) { return owned_card && scr == screen; }
+
+// The synthetic guest memory sits at a fixed guest address, inside the shadow gap AddressSanitizer keeps
+// inaccessible: let the fixed mapping there succeed.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+const char *__asan_default_options(void) { return "protect_shadow_gap=0"; }
+#endif
+#endif
