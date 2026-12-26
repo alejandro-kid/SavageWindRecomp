@@ -103,6 +103,7 @@ void motion_keyboard(int p, int r, int y, bool c) { (void)p; (void)r; (void)y; (
 void motion_mouse_yaw(float s) { (void)s; unexpected_helper(); }
 void motion_dualstick(float lx, float ly, float rx, float ry, double dt, bool reset) { (void)lx; (void)ly; (void)rx; (void)ry; (void)dt; (void)reset; unexpected_helper(); }
 void motion_poll(void) {}
+void nvn_input_read(void) {}
 bool framepace_title_ui(void) { return false; }
 static bool game_menu, quick_menu, game_map;
 bool framepace_menu_ui(void) { return game_menu; }

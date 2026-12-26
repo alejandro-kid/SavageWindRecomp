@@ -936,6 +936,7 @@ void backend_represent(void) {
 // (NVIDIA Reflex is the Vulkan backend's: nothing here)
 bool backend_latency_on(void) { return false; }
 uint64_t backend_frame_start(void) { return 0; }
+void backend_frame_started(uint64_t frame) { (void)frame; }
 bool backend_frame_paced(void) { return false; }
 void backend_frame_end(uint64_t frame) { (void)frame; }
 void backend_frame_submit(uint64_t frame) { (void)frame; }

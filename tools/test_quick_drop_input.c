@@ -20,6 +20,7 @@ const char *g_game_version = "";  // (no game version: quick_drop_action.c compa
 uint64_t g_heap_max;
 uint64_t rt_log_bytes;  // (rt.h's LOG: runtime/dispatch.c)
 void rt_log_capped(void) {}
+void nvn_input_read(void) {}
 int game_opt_get(int id) { (void)id; return 0; }  // (the game's defaults: no jump swap)
 bool game_opt_live(int id) { (void)id; return false; }
 bool game_options_hold_a(void) { return false; }  // (runtime/ui/game_options.mm)

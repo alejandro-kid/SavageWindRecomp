@@ -844,6 +844,8 @@ static uint64_t shown_frames;
 uint64_t framepace_shown_frame(void) { return __atomic_load_n(&shown_frames, __ATOMIC_RELAXED); }
 
 void rt_vfr_update(uint64_t vfr) {
+    extern void nvn_sim_start(void);  // (nvn/objects.c)
+    nvn_sim_start();
     __atomic_fetch_add(&game_frames, 1, __ATOMIC_RELAXED);
     gamelib_sync();
     {

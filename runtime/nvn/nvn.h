@@ -170,12 +170,14 @@ void backend_init(void);
 void backend_execute(uint64_t handle);            // run a recorded command list
 void backend_present(NvnTexture *tex);            // show a texture in the window
 // The game's frames for NVIDIA Reflex (vulkan/reflex.c; nothing on Metal). backend_latency_on: Reflex or its reports
-// are on (false: none of the calls below is needed). The render thread, after a present: backend_frame_start (Reflex's
-// sleep, then the frame's start; its id, 0: none), and backend_frame_end when it presents. The submission thread:
-// backend_frame_submit as it starts on the frame's command lists, backend_present_frame for its present.
-// backend_frame_paced: Reflex's sleep held the frame's start to the pacer's period (objects.c present_pace: no wait).
+// are on (false: none of the calls below is needed). The main thread, before the game reads the controllers:
+// backend_frame_start (Reflex's sleep; the frame's id, 0: none), then backend_frame_started. The render thread:
+// backend_frame_end when it presents. The submission thread: backend_frame_submit as it starts on the frame's command
+// lists, backend_present_frame for its present. backend_frame_paced: Reflex's sleep held the frame's start to the
+// pacer's period (objects.c present_pace: no wait).
 bool backend_latency_on(void);
 uint64_t backend_frame_start(void);
+void backend_frame_started(uint64_t frame);
 bool backend_frame_paced(void);
 void backend_frame_end(uint64_t frame);
 void backend_frame_submit(uint64_t frame);

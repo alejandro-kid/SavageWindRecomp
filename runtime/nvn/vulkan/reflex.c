@@ -10,16 +10,18 @@
 // reaches the GPU as it gets free, and no sooner than the pacer's interval after the last one (framepace_period_ns:
 // the drawn frame's, so the menus, the 30 fps cap and frame generation are followed as the pacer follows them).
 // present_pace keeps its grid for the game's clock but leaves the wait to the sleep (backend_frame_paced): the frame
-// would otherwise wait there after it was made, the delay this takes away.
+// would otherwise wait there after it was made, the delay this takes away. The sleep is on the game's main thread,
+// before it reads the controllers: asleep on the render thread, the main thread had read them already and waited
+// for it.
 // On + Boost also asks the driver to keep the GPU's clocks up.
 //
 // Each frame the game draws gets an id (a multiple of 8) at its start, and it goes with the frame: with its command
 // lists and its present through the queue (objects.c QOp.frame), on its submissions (VkLatencySubmissionPresentIdNV,
-// record.c), on its present (VkPresentIdKHR, device.c queue_present), and the markers name it: simulation start and
-// end on the game's render thread, render submit start and end on the queue thread, present start and end where it
-// is presented. Frame generation's frames carry no id of Reflex's (the gap of 8 leaves room for the present timing's
-// ids, SAVAGEWIND_LOG_PRESENT, which number every present). The driver reports each frame's times
-// (vkGetLatencyTimingsNV).
+// record.c), on its present (VkPresentIdKHR, device.c queue_present), and the markers name it: simulation start on
+// the game's main thread, its end on the render thread, render submit start and end on the queue thread, present
+// start and end where it is presented. Frame generation's frames carry no id of Reflex's (the gap of 8 leaves room
+// for the present timing's ids, SAVAGEWIND_LOG_PRESENT, which number every present). The driver reports each frame's
+// times (vkGetLatencyTimingsNV).
 //
 // Off (the default): no call to the extension, and nothing chained to the swapchain, the submissions or the presents.
 // The device has the extension enabled where the driver offers it (unused, it does nothing).
@@ -51,8 +53,8 @@ static int mode_set = -1;      // (sc) what vkSetLatencySleepModeNV was last tol
 static uint32_t iv_set;
 static VkSemaphore sleep_sem;  // the sleep's timeline semaphore
 static uint64_t sleep_val;     // (sc)
-static uint64_t frame_id;      // (render thread) the last frame's id
-static bool paced;             // (render thread) the sleep held its start: present_pace leaves the wait to it
+static _Atomic uint64_t frame_id;  // the last frame's id (the main thread's; while loading, others' too)
+static _Atomic bool paced;     // the sleep held the frame's start: present_pace leaves the wait to it
 static _Atomic uint64_t submit_id;  // (queue thread) the frame its submissions belong to
 
 bool reflex_available(void) { return g_vk.low_latency; }
@@ -195,17 +197,17 @@ static void state_log(int mode, uint32_t iv) {
 
 bool backend_latency_on(void) { return vk_reflex_latency_wanted(); }
 
-// The game's render thread, after a present: Reflex's sleep, then the next frame's simulation start. Its id (0: none)
+// The game's main thread, before a frame reads the controllers: Reflex's sleep. The frame's id (0: none)
 uint64_t backend_frame_start(void) {
     int mode = vk_reflex_mode(), every = stats_every();
     uint32_t iv = mode ? (uint32_t)(framepace_period_ns() / 1000) : 0;
     state_log(mode, iv);
-    paced = false;
-    if (!mode && !every) return 0;
+    if (!mode && !every) { paced = false; return 0; }
     vk_swapchain_lock();
     VkSwapchainKHR sc = lat_sc;
     if (!sc) {  // (being made again, or not yet with latency reports: frame_begin makes it so)
         vk_swapchain_unlock();
+        paced = false;
         return 0;
     }
     if (mode != mode_set || iv != iv_set) {
@@ -216,6 +218,7 @@ uint64_t backend_frame_start(void) {
         mode_set = mode, iv_set = iv;
     }
     uint64_t wait = 0;
+    bool held = false;
     if (mode) {
         VkLatencySleepInfoNV li = {.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV, .signalSemaphore = sleep_sem,
                                    .value = sleep_val + 1};
@@ -227,7 +230,7 @@ uint64_t backend_frame_start(void) {
         VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &sleep_sem,
                                   .pValues = &wait};
         VkResult r = vkWaitSemaphores(g_vk.dev, &wi, 5000000ull);
-        if (r != VK_TIMEOUT) { paced = r == VK_SUCCESS; break; }
+        if (r != VK_TIMEOUT) { held = r == VK_SUCCESS; break; }
         vk_swapchain_lock();
         bool gone = lat_sc != sc;
         vk_swapchain_unlock();
@@ -237,11 +240,13 @@ uint64_t backend_frame_start(void) {
             break;
         }
     }
-    frame_id += 8;
-    lat_mark(frame_id, VK_LATENCY_MARKER_SIMULATION_START_NV);
+    paced = held;  // (only now: the render thread may be presenting the frame before meanwhile)
+    uint64_t id = (frame_id += 8);
     if (every) stats_frame(every, mode, iv);
-    return frame_id;
+    return id;
 }
+
+void backend_frame_started(uint64_t frame) { lat_mark(frame, VK_LATENCY_MARKER_SIMULATION_START_NV); }
 
 void backend_frame_end(uint64_t frame) { lat_mark(frame, VK_LATENCY_MARKER_SIMULATION_END_NV); }
 bool backend_frame_paced(void) { return paced && vk_reflex_mode(); }
@@ -263,6 +268,7 @@ void vk_reflex_present_marker(VkSwapchainKHR sc, uint64_t id, bool end) { (void)
 uint64_t vk_reflex_submit_id(void) { return 0; }
 bool backend_latency_on(void) { return false; }
 uint64_t backend_frame_start(void) { return 0; }
+void backend_frame_started(uint64_t frame) { (void)frame; }
 bool backend_frame_paced(void) { return false; }
 void backend_frame_end(uint64_t frame) { (void)frame; }
 void backend_frame_submit(uint64_t frame) { (void)frame; }
