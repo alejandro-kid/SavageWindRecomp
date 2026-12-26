@@ -101,7 +101,7 @@ static void *worker(void *arg) {
         const SaShader *s = &w->set->shaders[j->shader];
         char why[300] = "";
         int r = vk_precompile_one(s->code, s->max_size, s->stage, &j->key, why, sizeof why);
-        // (a motion variant the translator refuses - varyings 30 / 31 or the motion target's slot in use - is one the
+        // (a motion variant the translator refuses - varyings 24 / 25 or the motion target's slot in use - is one the
         // game cannot draw either: not a failure)
         if (r < 0 && j->mvec) atomic_fetch_add(&w->mvec_failed, 1);
         else if (r < 0 && atomic_fetch_add(&w->failed, 1) < 40)

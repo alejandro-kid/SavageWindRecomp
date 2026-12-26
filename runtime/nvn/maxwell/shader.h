@@ -50,8 +50,9 @@ typedef struct {
     bool flip_y;            // lower-left window origin
     uint8_t mvec;           // vertex (GLSL): also the previous frame's position, from the motion history (vulkan/mvec.c):
                             // the body run first with its constant buffers read from the history buffer, both clip
-                            // positions to mv_cur / mv_prev (locations 30, 31); only when the push constants' mflag
-                            // says the draw moved (else mv_prev is zero, and so is the vector)
+                            // positions to mv_cur / mv_prev (locations 24, 25: at 30, 31 they and the built-ins pass
+                            // the 128 components a device takes; the game's go up to 13); only when the push constants'
+                            // mflag says the draw moved (else mv_prev is zero, and so is the vector)
     uint8_t mvec_rt;        // fragment (GLSL): 1 + the color location the motion vector goes to (0: none), from mv_cur /
                             // mv_prev: the NDC distance from the previous position; with 0x80: the reactive mask instead
                             // (.z: how much this blended effect covers the pixel, its alpha; no vector); with 0x40: zero
