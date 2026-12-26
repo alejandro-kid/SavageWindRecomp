@@ -2235,7 +2235,9 @@ the mode or the interval changes.
 
 **Off.** No call to the extension, and nothing chained to the swapchain, the submissions or the presents; the log
 says `[reflex] off` (or `not available`). The device enables the extension, with `VK_KHR_present_id`, wherever the
-driver has it, so the row can be switched in game; unused, it does nothing.
+driver has it, so the row can be switched in game; unused, it does nothing. Switched off in game, the first
+submission without a frame carries id 0: the queue remembers the last id it was given and counts later submissions as
+that frame's, and the game stopped for 100 ms a few frames after Reflex was turned on again.
 
 **Tests.** `SAVAGEWIND_REFLEX=0|1|2` overrides the setting; the control endpoint's `set reflex off|on|boost` changes
 it live. `SAVAGEWIND_REFLEX_STATS=<frames>`: the markers and the driver's reports (`vkGetLatencyTimingsNV`) with Reflex
