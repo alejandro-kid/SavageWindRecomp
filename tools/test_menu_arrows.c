@@ -1,16 +1,50 @@
 // Controller-state checks without a window or game files. Unused runtime functions are removed by the linker.
-// Linux: clang -O1 -ffunction-sections -fdata-sections -Iruntime -isystem /tmp/sdl3-src/include \
-// tools/test_menu_arrows.c -Wl,--gc-sections -lm -lpthread -o /tmp/test_menu_arrows
+// make test-menu-arrows
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
 #include "../runtime/hle/input.c"
-#include "../runtime/map_strip.c"
+#include "test_freecam_disabled.h"
+#include "test_pointer_disabled.h"
 uint64_t quick_drop_action_filter_buttons(uint64_t b) { return b; }
 
 Settings g_settings;
 int16_t g_bind_key[BIND_KEY_COUNT];
 int bind_host(int dev, int slot, bool alt) { (void)dev; (void)slot; (void)alt; abort(); }
+int16_t g_bind_key2[BIND_KEY_COUNT];
+int16_t g_bind_pad[BIND_KEY_COUNT] = {[0 ... BIND_KEY_COUNT - 1] = -1};
+int16_t g_bind_pad2[BIND_KEY_COUNT] = {[0 ... BIND_KEY_COUNT - 1] = -1};
+const char *g_game_version = "";
+uint64_t g_heap_max;
+uint64_t rt_log_bytes;  // (rt.h's LOG: runtime/dispatch.c)
+void rt_log_capped(void) {}
+int game_opt_get(int id) { (void)id; return 0; }  // (the game's defaults: no jump swap)
+bool game_opt_live(int id) { (void)id; return false; }
+bool game_options_hold_a(void) { return false; }  // (runtime/ui/game_options.mm)
+uint64_t act_scan_keys(uint64_t b, int (*held)(int)) { (void)b; (void)held; return 0; }
+uint64_t act_poll(bool live, uint64_t b, int crouch, int scope) { (void)live; (void)crouch; (void)scope; return b; }
+uint64_t act_gameplay_buttons(uint64_t raw, int (*held)(int), uint32_t host) { (void)held; (void)host; return raw; }
+uint64_t act_game_buttons(uint64_t raw, int (*held)(int), uint32_t host) { (void)held; (void)host; return raw; }
+uint64_t act_scope_buttons(uint64_t raw, int (*held)(int), uint32_t host) { (void)held; (void)host; return raw; }
+void act_publish(uint64_t keys, uint64_t pads) { (void)keys; (void)pads; }
+bool act_log_enabled(void) { return false; }
+bool act_sprint_custom(void) { return false; }
+void act_jump_swap(bool on) { (void)on; }
+void act_moving(bool on) { (void)on; }
+void control_input_apply(uint64_t *b, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
+    (void)b; (void)lx; (void)ly; (void)rx; (void)ry;
+}
+bool menu_cursor_free(void) { return false; }
+bool framepace_quick_ui(void) { return false; }
+bool framepace_map_ui(void) { return false; }
+bool framepace_dlc_ui(void) { return false; }
+bool framepace_dialogue_ui(void) { return false; }
+bool framepace_in_event(void) { return false; }
+bool ui_scope_up(void) { return false; }
+bool ui_layout_mirror_rotate(void) { return false; }
+void motion_keyboard(int p, int r, int y, bool c) { (void)p; (void)r; (void)y; (void)c; }
+bool motion_has_sensors(void) { return false; }
+bool pc_gyro_keyboard_active(void) { return false; }
 uint64_t g_watch_lo, g_watch_hi;
 static bool captured, title, paused;
 
@@ -47,6 +81,10 @@ static void sample_state(int32_t x, int32_t y, int32_t rx, int32_t ry, uint64_t 
 }
 
 static void sample(int32_t x, int32_t y, uint64_t buttons) { sample_state(x, y, 0, 0, buttons); }
+
+static int32_t subtab(int slot) {
+    return slot == BIND_MENU_SUBTAB_PREV ? -32767 : slot == BIND_MENU_SUBTAB_NEXT ? 32767 : 0;
+}
 
 // Run with -fsanitize=thread too: keyboard events and guest polls belong to different threads.
 static _Atomic bool poll_ready, poll_start;
@@ -99,7 +137,8 @@ int main(void) {
     input_reset();
     sample(0, 0, 0);
 
-    // A binding in any slot claims its arrow, including buttons, sticks, walk and tilt.
+    // A binding in any slot claims its arrow, including buttons, sticks, walk and tilt. Not the map's places: that key
+    // still moves the menus. The sub-tab keys are the right stick, in the pause menu only.
     for (int a = 0; a < 4; a++) for (int slot = 0; slot < BIND_KEY_COUNT; slot++) {
         int16_t old = g_bind_key[slot];
         g_bind_key[slot] = arrows[a];
@@ -110,7 +149,8 @@ int main(void) {
         uint64_t buttons = slot < BIND_PAD_COUNT ? 1ull << slot : 0;
         int32_t rx = slot == BIND_RS_LEFT ? -32767 : slot == BIND_RS_RIGHT ? 32767 : 0;
         int32_t ry = slot == BIND_RS_DOWN ? -32767 : slot == BIND_RS_UP ? 32767 : 0;
-        sample_state(x, y, rx, ry, buttons);
+        bool places = slot == BIND_MAP_PLACES;
+        sample_state(places ? xs[a] : x, places ? ys[a] : y, rx + subtab(slot), ry, buttons);
         paused = false;
         sample_state(x, y, rx, ry, buttons);  // the binding also works in gameplay
         paused = true;
@@ -187,7 +227,7 @@ int main(void) {
         paused = false;
     }
 
-    // A binding claims only that Enter; the other Enter must keep its menu fallback.
+    // A binding claims only that Enter (the map's places: neither); the other Enter must keep its menu fallback.
     for (int k = 0; k < 2; k++) for (int slot = 0; slot < BIND_KEY_COUNT; slot++) {
         int16_t old = g_bind_key[slot];
         g_bind_key[slot] = enters[k];
@@ -199,13 +239,13 @@ int main(void) {
         int32_t ry = slot == BIND_RS_DOWN ? -32767 : slot == BIND_RS_UP ? 32767 : 0;
         uint64_t buttons = slot < BIND_PAD_COUNT ? 1ull << slot : 0;
         paused = true;
-        sample_state(x, y, rx, ry, buttons);
+        sample_state(x, y, rx + subtab(slot), ry, buttons | (slot == BIND_MAP_PLACES ? 1ull << BTN_A : 0));
         paused = false;
         sample_state(x, y, rx, ry, buttons);  // the binding also works in gameplay
         paused = true;
         keys_down[enters[1 - k]] = 1;
         recompute_keyboard();
-        sample_state(x, y, rx, ry, buttons | (1ull << BTN_A));
+        sample_state(x, y, rx + subtab(slot), ry, buttons | (1ull << BTN_A));
         keys_down[enters[k]] = 0;
         recompute_keyboard();
         sample(0, 0, 1ull << BTN_A);  // only the unbound Enter is held
@@ -246,7 +286,6 @@ int main(void) {
     return 0;
 }
 
-void photo_pad(uint32_t buttons) { (void)buttons; }
 uint64_t quick_replace_buttons(uint64_t b) { return b; }
 void tilinkbeats_input(uint64_t *b, int32_t *rx, int32_t *ry, bool p, uint64_t r, uint64_t l, uint64_t rt) { (void)b, (void)rx, (void)ry, (void)p, (void)r, (void)l, (void)rt; }
 bool tilinkbeats_wheel(float notches) { (void)notches; return false; }
