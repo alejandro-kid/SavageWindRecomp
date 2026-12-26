@@ -1,0 +1,47 @@
+# Test build only, on this branch: its Windows zip, made as nightly.yml makes it. Not signed and not published: it is
+# the run's artifact. No game code or Nintendo data in it.
+name: Windows test zip
+
+on:
+  push:
+    branches: [prueba/windows-162]
+
+permissions:
+  contents: read
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make git zip unzip mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader
+            mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-compiler-rt
+            mingw-w64-ucrt-x86_64-llvm-tools
+      - name: Dependencies, generator helper, compiler
+        run: |
+          make deps-windows
+          make gen-helper GEN_PY="$(cygpath -u "$pythonLocation")/python.exe"
+          tools/fetch_zig.sh
+          python3 tools/fetch_fsr_dlls.py
+      - name: Package
+        run: make dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SavageWind-nueva-windows
+          path: build/dist/SavageWind-*-windows.zip
+          if-no-files-found: error
+          retention-days: 14
