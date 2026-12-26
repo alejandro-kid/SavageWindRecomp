@@ -12129,10 +12129,11 @@ int vk_fg_generate(NvnTexture *t, TexBackend *b, TexBackend **gens) {
     bool same = ob && ob->width == b->width && ob->height == b->height && fg.present_format == unorm_of(b->format);
     fg.present_format = unorm_of(b->format);
     if (fg.copy_pending) fg_copy_hudless();  // (nothing drawn after the composite)
+    int want = g_fg_want;  // (last frame's wish; 0 at once when the setting turns generation off, below)
     {   // (the backend changed: the other one's contexts and images freed. DLSS's feature holds ~0.5 GB at 4K)
         static int last;
         int now_b = g_fg_want ? g_fg_want : last;  // (not over the menus: kept for when play goes on)
-        if (g_settings.frame_gen == FG_OFF && !getenv("SAVAGEWIND_FG")) now_b = FG_OFF;
+        if (g_settings.frame_gen == FG_OFF && !getenv("SAVAGEWIND_FG")) now_b = FG_OFF, want = 0;  // (freed below: not made again this frame)
         if (now_b != last && (last == FG_FSR3 || (last == FG_DLSS && vk_dlssg_live()))) {
             vk_wait_idle_for_contexts();
             if (last == FG_FSR3) fg_destroy();
@@ -12147,10 +12148,10 @@ int vk_fg_generate(NvnTexture *t, TexBackend *b, TexBackend **gens) {
     int ngen = 0;
     TexBackend *scene = fg.scene && same ? vk_tex(fg.scene, true) : NULL;
     int best = scene ? cam_best(scene->width, scene->height) : -1;
-    bool ok = g_fg_want && fg.hudless_ok && best >= 0 && b->image && b->layers == 1 && b->samples == 1;
+    bool ok = want && fg.hudless_ok && best >= 0 && b->image && b->layers == 1 && b->samples == 1;
     {   // why not, now and then (a frame in play without what generation needs)
         static uint64_t n;
-        if (g_fg_want && !ok && n++ % 300 == 0)
+        if (want && !ok && n++ % 300 == 0)
             LOG("[fg] frame not generated: HUD-less image %d (composite into an image of the presented one's size %d), scene %s, %d camera "
                 "candidates%s\n", fg.hudless_ok, same, scene ? "found" : "missing", fg.ncand,
                 best < 0 && fg.ncand ? " (none on a depth target of the scene's size)" : "");
